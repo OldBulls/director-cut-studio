@@ -1,0 +1,585 @@
+{
+  "schemaVersion": 1,
+  "catalogId": "director-cut-studio-mechanisms",
+  "name": "导演级视频工坊 · 核心参数化静音动效机制目录",
+  "version": "0.1.0",
+  "license": "MIT",
+  "mechanisms": [
+    {
+      "id": "metric-ledger-roll",
+      "name": "账单滚数差额卡",
+      "group": "数字滚数与账单",
+      "mode": "parametric-code",
+      "audio": false,
+      "description": "展示基准数值、实际损耗或新方案数值的减速滚动落定，并同步点亮差额倍率或节省比例徽章，适合成本算账与效率暴击开场。",
+      "motionNotes": "0.45 秒平滑减速滚至目标整数无回弹抖动，落定后点亮差额胶囊并保持至少 1.0 秒稳定阅读窗；容器按最宽数字预留固定槽宽防裁切。",
+      "inputs": {
+        "headline": {
+          "type": "string",
+          "required": true,
+          "maxChars": 16,
+          "example": "500人实战课隐性流量账"
+        },
+        "primaryValue": {
+          "type": "number",
+          "required": true,
+          "example": 21000
+        },
+        "unit": {
+          "type": "string",
+          "required": true,
+          "maxChars": 4,
+          "example": "元"
+        },
+        "deltaBadge": {
+          "type": "string",
+          "required": false,
+          "maxChars": 12,
+          "example": "抽走 14% 流水"
+        },
+        "footnote": {
+          "type": "string",
+          "required": false,
+          "maxChars": 22,
+          "example": "按人均 60GB 高清回看流量实测"
+        }
+      },
+      "compatibleSkins": [
+        "alert-ledger",
+        "obsidian-terminal",
+        "warm-editorial",
+        "clean-product-glass"
+      ],
+      "license": "MIT",
+      "provenance": {
+        "origin": "cleanroom-authored",
+        "inspiredBy": "original synthesis",
+        "containsThirdPartyMedia": false
+      }
+    },
+    {
+      "id": "dual-state-compare",
+      "name": "双态并排对比板",
+      "group": "双态反差对比",
+      "mode": "parametric-code",
+      "audio": false,
+      "description": "在同一画布通过左右或上下双栏并排呈现旧做法痛点与新机制收益，随口播先后点亮，适合误区纠偏与权限分流讲解。",
+      "motionNotes": "左栏（旧态）先到位并在讲完痛点后适度降暗，右栏（新态）随后滑入点亮状态主色，两栏尺寸与内边距严格对称，落定后维持同屏阅读窗。",
+      "inputs": {
+        "topicTitle": {
+          "type": "string",
+          "required": true,
+          "maxChars": 16,
+          "example": "课程资料分目录权限策略"
+        },
+        "leftLabel": {
+          "type": "string",
+          "required": true,
+          "maxChars": 10,
+          "example": "正课视频目录"
+        },
+        "leftPoint": {
+          "type": "string",
+          "required": true,
+          "maxChars": 18,
+          "example": "关闭转存 · 仅限端内流畅直看"
+        },
+        "rightLabel": {
+          "type": "string",
+          "required": true,
+          "maxChars": 10,
+          "example": "配套课件目录"
+        },
+        "rightPoint": {
+          "type": "string",
+          "required": true,
+          "maxChars": 18,
+          "example": "开放保存 · 练习源码一键带走"
+        }
+      },
+      "compatibleSkins": [
+        "alert-ledger",
+        "clean-product-glass",
+        "warm-editorial",
+        "obsidian-terminal"
+      ],
+      "license": "MIT",
+      "provenance": {
+        "origin": "cleanroom-authored",
+        "inspiredBy": "original synthesis",
+        "containsThirdPartyMedia": false
+      }
+    },
+    {
+      "id": "list-to-canvas-flow",
+      "name": "列表展开为画布",
+      "group": "列表展开与画布移交",
+      "mode": "parametric-code",
+      "audio": false,
+      "description": "先呈现全局条目列表建立上下文，随口播锚点将当前命中行平滑抽离并放大展开为右侧或中央详情画布，保持空间连续性。",
+      "motionNotes": "未选中行降为 45% 不透明度退居侧边，目标行在 0.5 秒内保持圆角与标题连续插值扩展为主详情卡，避免生硬切镜重置视线。",
+      "inputs": {
+        "listTitle": {
+          "type": "string",
+          "required": true,
+          "maxChars": 14,
+          "example": "四类高频故障排查"
+        },
+        "items": {
+          "type": "array<string>",
+          "required": true,
+          "maxItems": 5,
+          "itemMaxChars": 14,
+          "example": [
+            "虚拟环境软链失效",
+            "解释器版本超上限",
+            "端口占用冲突"
+          ]
+        },
+        "activeIndex": {
+          "type": "integer",
+          "required": true,
+          "example": 0
+        },
+        "detailBody": {
+          "type": "string",
+          "required": true,
+          "maxChars": 36,
+          "example": "升级系统包管理器后旧路径断链，须执行真实进程探针校验可用性。"
+        }
+      },
+      "compatibleSkins": [
+        "warm-editorial",
+        "clean-product-glass",
+        "obsidian-terminal",
+        "alert-ledger"
+      ],
+      "license": "MIT",
+      "provenance": {
+        "origin": "cleanroom-authored",
+        "inspiredBy": "original synthesis",
+        "containsThirdPartyMedia": false
+      }
+    },
+    {
+      "id": "interface-spotlight-focus",
+      "name": "真实界面聚光推近",
+      "group": "真实界面聚光推近",
+      "mode": "parametric-code",
+      "audio": false,
+      "description": "在高清真实产品界面截图上压暗非焦点背景区域，对准当前口播讲解的控件开出高清聚光窗口并挂载简短说明签。",
+      "motionNotes": "先展示 0.6 秒完整界面建立产品归属感，随后 0.55 秒平滑推近至 1.8 倍并开启 60% 暗角蒙版；切换下一焦点前旧聚光与标签须先退位。",
+      "inputs": {
+        "screenshotPath": {
+          "type": "string",
+          "required": true,
+          "example": "media/workbench-overview-4k.png"
+        },
+        "focusRectNormalized": {
+          "type": "object",
+          "required": true,
+          "example": {
+            "x": 0.18,
+            "y": 0.24,
+            "w": 0.46,
+            "h": 0.22
+          }
+        },
+        "calloutText": {
+          "type": "string",
+          "required": true,
+          "maxChars": 16,
+          "example": "独立文件夹权限开关"
+        },
+        "zoomScale": {
+          "type": "number",
+          "required": false,
+          "example": 1.85
+        }
+      },
+      "compatibleSkins": [
+        "clean-product-glass",
+        "obsidian-terminal",
+        "warm-editorial",
+        "alert-ledger"
+      ],
+      "license": "MIT",
+      "provenance": {
+        "origin": "cleanroom-authored",
+        "inspiredBy": "original synthesis",
+        "containsThirdPartyMedia": false
+      }
+    },
+    {
+      "id": "multi-doc-stream-hub",
+      "name": "多源资料汇流中枢",
+      "group": "多资料流汇聚",
+      "mode": "parametric-code",
+      "audio": false,
+      "description": "将多张不同格式的文档卡片（报告、演示稿备注、多表数据）沿轨迹线汇入中央处理节点，再输出带页码与行号的结构化核验结果。",
+      "motionNotes": "左侧三张来源卡按 0.2 秒错峰入场，脉冲光线沿连线进入中枢节点后右侧结果卡展开；全程严禁堆叠超过 4 个主模块。",
+      "inputs": {
+        "sourceCards": {
+          "type": "array<string>",
+          "required": true,
+          "maxItems": 4,
+          "itemMaxChars": 14,
+          "example": [
+            "200页行业PDF",
+            "带底部备注PPTX",
+            "多工作表XLSX"
+          ]
+        },
+        "hubLabel": {
+          "type": "string",
+          "required": true,
+          "maxChars": 12,
+          "example": "免下载直读中枢"
+        },
+        "outputSummary": {
+          "type": "string",
+          "required": true,
+          "maxChars": 24,
+          "example": "精确返回页码、隐藏讲稿与跨表差异行"
+        }
+      },
+      "compatibleSkins": [
+        "obsidian-terminal",
+        "clean-product-glass",
+        "warm-editorial",
+        "alert-ledger"
+      ],
+      "license": "MIT",
+      "provenance": {
+        "origin": "cleanroom-authored",
+        "inspiredBy": "original synthesis",
+        "containsThirdPartyMedia": false
+      }
+    },
+    {
+      "id": "step-checklist-tick",
+      "name": "步骤清单逐条勾选",
+      "group": "步骤清单打勾",
+      "mode": "parametric-code",
+      "audio": false,
+      "description": "在同一张居中清单卡内逐行点亮操作步骤或验收条目并完成勾选状态切换，适合方法总结与一屏可截图实操卡。",
+      "motionNotes": "未讲到的行保持低对比灰态占位，讲到对应序号时文字升亮且左侧勾选框在 0.25 秒内完成描边落定，全部完成后整卡停稳至少 1.5 秒。",
+      "inputs": {
+        "cardTitle": {
+          "type": "string",
+          "required": true,
+          "maxChars": 16,
+          "example": "上线前四道必过自检"
+        },
+        "steps": {
+          "type": "array<string>",
+          "required": true,
+          "maxItems": 5,
+          "itemMaxChars": 18,
+          "example": [
+            "无偏盲转核对专有名词发音",
+            "录屏逐秒排查凭证与私有路径",
+            "验证单行字幕零孤字与安全区"
+          ]
+        },
+        "completedCount": {
+          "type": "integer",
+          "required": true,
+          "example": 3
+        }
+      },
+      "compatibleSkins": [
+        "warm-editorial",
+        "clean-product-glass",
+        "obsidian-terminal",
+        "alert-ledger"
+      ],
+      "license": "MIT",
+      "provenance": {
+        "origin": "cleanroom-authored",
+        "inspiredBy": "original synthesis",
+        "containsThirdPartyMedia": false
+      }
+    },
+    {
+      "id": "terminal-command-trace",
+      "name": "终端指令实机回显",
+      "group": "终端与代码指令输入",
+      "mode": "parametric-code",
+      "audio": false,
+      "description": "以真实比例等宽终端面板呈现命令行逐段键入、状态退出码徽章与精简关键输出行，适合工具安装、门禁校验与自动化演示。",
+      "motionNotes": "指令行随口播短语分块快速上屏（不逐字母慢敲拖沓），回车后 0.2 秒弹出结构化输出摘要与绿色通过徽章；超过 4 行自动上滚保留最新关键行。",
+      "inputs": {
+        "windowTitle": {
+          "type": "string",
+          "required": false,
+          "maxChars": 20,
+          "example": "local-gate-check"
+        },
+        "commandLine": {
+          "type": "string",
+          "required": true,
+          "maxChars": 54,
+          "example": "node scripts/component-gate.mjs check --stage plan"
+        },
+        "outputLines": {
+          "type": "array<string>",
+          "required": true,
+          "maxItems": 4,
+          "itemMaxChars": 48,
+          "example": [
+            "[PASS] 口播片段覆盖率 100%",
+            "[PASS] Top-3 候选理由与商业许可核验通过"
+          ]
+        },
+        "exitCodeBadge": {
+          "type": "string",
+          "required": false,
+          "maxChars": 10,
+          "example": "EXIT 0"
+        }
+      },
+      "compatibleSkins": [
+        "obsidian-terminal",
+        "clean-product-glass",
+        "alert-ledger",
+        "warm-editorial"
+      ],
+      "license": "MIT",
+      "provenance": {
+        "origin": "cleanroom-authored",
+        "inspiredBy": "original synthesis",
+        "containsThirdPartyMedia": false
+      }
+    },
+    {
+      "id": "verdict-pill-banner",
+      "name": "结论胶囊条",
+      "group": "结论胶囊收束",
+      "mode": "parametric-code",
+      "audio": false,
+      "description": "在复杂背景或段落收尾处叠合半透明柔焦底衬并居中落定高辨识度结论胶囊，用于锚定金句判断与整片收口。",
+      "motionNotes": "若底层为画面素材则先在 0.25 秒内升起局部毛玻璃压暗层，胶囊以无过冲曲线从 0.94 倍平滑落定至 1.0 倍并居中停稳，禁止贴边遮挡字幕区。",
+      "inputs": {
+        "verdictText": {
+          "type": "string",
+          "required": true,
+          "maxChars": 18,
+          "example": "技术校验通过不等于人工审片批准"
+        },
+        "subTag": {
+          "type": "string",
+          "required": false,
+          "maxChars": 12,
+          "example": "核心状态原则"
+        },
+        "useBackdropBlur": {
+          "type": "boolean",
+          "required": false,
+          "example": true
+        }
+      },
+      "compatibleSkins": [
+        "warm-editorial",
+        "obsidian-terminal",
+        "alert-ledger",
+        "clean-product-glass"
+      ],
+      "license": "MIT",
+      "provenance": {
+        "origin": "cleanroom-authored",
+        "inspiredBy": "original synthesis",
+        "containsThirdPartyMedia": false
+      }
+    },
+    {
+      "id": "evidence-quote-card",
+      "name": "证据引用卡片",
+      "group": "证据出处引用卡",
+      "mode": "parametric-code",
+      "audio": false,
+      "description": "展示来自真实规范文档、测试报告或公开条款的原文摘录，附带明确文档来源标签与毛刷重点划线，杜绝伪造官方网页。",
+      "motionNotes": "卡片落定后停顿 0.2 秒，随后暖色或主色高亮笔刷从左至右匀速划过核心短语（耗时 0.45 秒），划线状态保持至本句口播结束。",
+      "inputs": {
+        "sourceLabel": {
+          "type": "string",
+          "required": true,
+          "maxChars": 22,
+          "example": "来源：公开许可证条款第 1(b) 节"
+        },
+        "quoteExcerpt": {
+          "type": "string",
+          "required": true,
+          "maxChars": 44,
+          "example": "未经书面授权，不得将受限组件随商业收费教学包向第三方分发。"
+        },
+        "highlightPhrase": {
+          "type": "string",
+          "required": true,
+          "maxChars": 18,
+          "example": "不得将受限组件随商业收费教学包"
+        }
+      },
+      "compatibleSkins": [
+        "warm-editorial",
+        "obsidian-terminal",
+        "clean-product-glass",
+        "alert-ledger"
+      ],
+      "license": "MIT",
+      "provenance": {
+        "origin": "cleanroom-authored",
+        "inspiredBy": "original synthesis",
+        "containsThirdPartyMedia": false
+      }
+    },
+    {
+      "id": "milestone-ladder-track",
+      "name": "阶梯演进时间轨",
+      "group": "时间轴与阶梯演进",
+      "mode": "parametric-code",
+      "audio": false,
+      "description": "用横向或竖向进度节点展示阶段排期、版本演进或体量跨度，随讲解推进当前激活节点并显示对应阶段指标。",
+      "motionNotes": "连接轨道按当前激活节点比例平滑延伸，历史节点收缩为已达成小圆点，当前节点放大显示阶段卡片，单屏节点数控制在 3 至 5 个。",
+      "inputs": {
+        "trackTitle": {
+          "type": "string",
+          "required": true,
+          "maxChars": 16,
+          "example": "成片交付前四道阶段门"
+        },
+        "milestones": {
+          "type": "array<string>",
+          "required": true,
+          "maxItems": 5,
+          "itemMaxChars": 12,
+          "example": [
+            "锁稿锁母钟",
+            "候选选型门",
+            "关键帧验真",
+            "听审进草稿"
+          ]
+        },
+        "activeStep": {
+          "type": "integer",
+          "required": true,
+          "example": 2
+        },
+        "activeNote": {
+          "type": "string",
+          "required": false,
+          "maxChars": 20,
+          "example": "带入本期真实文案与接缝抽帧核验"
+        }
+      },
+      "compatibleSkins": [
+        "clean-product-glass",
+        "warm-editorial",
+        "obsidian-terminal",
+        "alert-ledger"
+      ],
+      "license": "MIT",
+      "provenance": {
+        "origin": "cleanroom-authored",
+        "inspiredBy": "original synthesis",
+        "containsThirdPartyMedia": false
+      }
+    },
+    {
+      "id": "clean-chapter-divider",
+      "name": "纯净章节转场卡",
+      "group": "章节转场卡",
+      "mode": "parametric-code",
+      "audio": false,
+      "description": "在中长视频自然段落切分处出现 1.4 至 1.8 秒的简洁序号与章节主标题过渡页，随后退场绝不留顶部常驻黑框。",
+      "motionNotes": "仅在段落切分瞬间短暂承接，标题清晰可读至少 0.9 秒后随下一段首对象入场平滑退位；章节时码同步写入平台原生章节文件而非画内进度条。",
+      "inputs": {
+        "chapterIndex": {
+          "type": "string",
+          "required": true,
+          "maxChars": 6,
+          "example": "PART 02"
+        },
+        "chapterTitle": {
+          "type": "string",
+          "required": true,
+          "maxChars": 14,
+          "example": "多格式免下载直读实测"
+        },
+        "chapterHook": {
+          "type": "string",
+          "required": false,
+          "maxChars": 20,
+          "example": "同一次会话核对报告页码与表格差异"
+        }
+      },
+      "compatibleSkins": [
+        "obsidian-terminal",
+        "warm-editorial",
+        "clean-product-glass",
+        "alert-ledger"
+      ],
+      "license": "MIT",
+      "provenance": {
+        "origin": "cleanroom-authored",
+        "inspiredBy": "original synthesis",
+        "containsThirdPartyMedia": false
+      }
+    },
+    {
+      "id": "capture-zoom-cursor-cue",
+      "name": "录屏局部推近与光标提示",
+      "group": "录屏局部放大与光标演出",
+      "mode": "parametric-code",
+      "audio": false,
+      "description": "对已通过凭证安全扫描的真实软件录屏区间进行 1.6 至 2.4 倍局部镜头跟随，并在点击或复制瞬间叠加清晰光标涟漪与状态反馈签。",
+      "motionNotes": "每次镜头推近在 0.55 秒内到位并停稳阅读，单次连续平移不超过 1.4 秒、纯滚动不超过 2.0 秒；严禁整窗原样缩小干播导致文字低于 24 像素。",
+      "inputs": {
+        "clipPath": {
+          "type": "string",
+          "required": true,
+          "example": "media/clean-demo-capture.mp4"
+        },
+        "safeRangeSec": {
+          "type": "array<number>",
+          "required": true,
+          "example": [
+            4.2,
+            11.8
+          ]
+        },
+        "targetPointNormalized": {
+          "type": "object",
+          "required": true,
+          "example": {
+            "x": 0.64,
+            "y": 0.38
+          }
+        },
+        "zoomScale": {
+          "type": "number",
+          "required": true,
+          "example": 2.0
+        },
+        "actionBadge": {
+          "type": "string",
+          "required": false,
+          "maxChars": 12,
+          "example": "点击复制脱敏配置"
+        }
+      },
+      "compatibleSkins": [
+        "clean-product-glass",
+        "obsidian-terminal",
+        "warm-editorial",
+        "alert-ledger"
+      ],
+      "license": "MIT",
+      "provenance": {
+        "origin": "cleanroom-authored",
+        "inspiredBy": "original synthesis",
+        "containsThirdPartyMedia": false
+      }
+    }
+  ]
+}

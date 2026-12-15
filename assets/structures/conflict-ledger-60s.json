@@ -1,0 +1,99 @@
+{
+  "schemaVersion": "1.0",
+  "id": "conflict-ledger-60s",
+  "name": "冲突账单反杀 60 秒",
+  "summary": "前 3 秒直接抛出高反差成本或损耗账单，逐层拆穿隐性失血点，再用单一核心机制完成反转与行动收束。",
+  "recommendedTier": "express",
+  "platforms": [
+    "channels",
+    "douyin",
+    "xiaohongshu"
+  ],
+  "contentTags": [
+    "成本测算",
+    "痛点止损",
+    "经营复盘",
+    "防坑指南",
+    "效率对比"
+  ],
+  "durationTargetSec": 65,
+  "durationRangeSec": {
+    "min": 50,
+    "max": 75
+  },
+  "beats": [
+    {
+      "beatId": "hook-shock-bill",
+      "label": "零秒账单暴击",
+      "duty": "零寒暄直接亮出表面收益与真实损耗的数字反差，前 3 秒定住观众视线。",
+      "shareRatio": 0.14,
+      "durationHintSec": 9,
+      "allowedRoutes": [
+        "sourced_chart",
+        "parametric-code",
+        "official_evidence"
+      ],
+      "mechanismGroups": [
+        "数字滚数与账单",
+        "双态反差对比"
+      ],
+      "retentionGoal": "用具体金额、耗时或良率落差制造认知悬念，禁止铺垫行业套话。",
+      "handoffRule": "末帧保留核心亏损数字胶囊或主账单卡片，向下一段展开明细行。"
+    },
+    {
+      "beatId": "escalate-three-tiers",
+      "label": "三档递进算账",
+      "duty": "按体量或时间推演三档真实损耗曲线，让观众代入自身所处阶段。",
+      "shareRatio": 0.30,
+      "durationHintSec": 20,
+      "allowedRoutes": [
+        "sourced_chart",
+        "parametric-code",
+        "official_evidence"
+      ],
+      "mechanismGroups": [
+        "数字滚数与账单",
+        "列表展开与画布移交",
+        "时间轴与阶梯演进"
+      ],
+      "retentionGoal": "每 2 至 3 秒随口播锚点词点亮一档数字，旧高亮让位新档位。",
+      "handoffRule": "最高档红色预警态平滑收缩为问题症结标签，移交解决方案画布。"
+    },
+    {
+      "beatId": "pivot-core-mechanism",
+      "label": "单一机制破局",
+      "duty": "只打透一个最关键的结构化解法，展示开启前后权限、成本或效率的真实变化。",
+      "shareRatio": 0.40,
+      "durationHintSec": 26,
+      "allowedRoutes": [
+        "real_capture",
+        "parametric-code",
+        "official_evidence"
+      ],
+      "mechanismGroups": [
+        "双态反差对比",
+        "真实界面聚光推近",
+        "录屏局部放大与光标演出"
+      ],
+      "retentionGoal": "用真实操作或清晰双栏状态切换兑现口播动词，留足 1 秒以上阅读窗。",
+      "handoffRule": "将已生效状态卡收拢为底部或中央核心结论。"
+    },
+    {
+      "beatId": "close-action-question",
+      "label": "结论收束与轻互动",
+      "duty": "一句话锁定可带走的判断准则，并以具体业务场景提问引发评论交流。",
+      "shareRatio": 0.16,
+      "durationHintSec": 10,
+      "allowedRoutes": [
+        "parametric-code",
+        "real_footage"
+      ],
+      "mechanismGroups": [
+        "结论胶囊收束",
+        "步骤清单打勾"
+      ],
+      "retentionGoal": "画面收归干净单一焦点并停稳，禁止堆砌外部导流暗语或违规口令。",
+      "handoffRule": "定格停稳至音频自然收尾。"
+    }
+  ]
+}

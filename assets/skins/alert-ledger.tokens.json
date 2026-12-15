@@ -1,0 +1,55 @@
+{
+  "schemaVersion": "1.0",
+  "id": "alert-ledger",
+  "name": "高反差账单预警",
+  "description": "沉稳岩灰暗底配合琥珀金主标、损耗朱红与止损翠绿双态视觉，适合成本算账、误区止损与前后收益强对比短视频。",
+  "license": "MIT",
+  "moodTags": [
+    "账单反差",
+    "痛点止损",
+    "竖屏高留存",
+    "数据冲击"
+  ],
+  "recommendedPlatforms": [
+    "channels",
+    "douyin",
+    "xiaohongshu"
+  ],
+  "canvasBg": "#121318",
+  "surface": "#1C1E26",
+  "surfaceElevated": "#262934",
+  "glassOverlay": "rgba(18, 19, 24, 0.80)",
+  "borderSubtle": "rgba(255, 255, 255, 0.14)",
+  "textPrimary": "#FAFAFA",
+  "textSecondary": "#A1A1AA",
+  "accentPrimary": "#F59E0B",
+  "accentSecondary": "#FBBF24",
+  "statusSafe": "#10B981",
+  "statusDanger": "#EF4444",
+  "fontDisplay": "\"Smiley Sans\", \"Source Han Sans SC\", \"Noto Sans SC\", \"PingFang SC\", \"Microsoft YaHei UI\", system-ui, sans-serif",
+  "fontBody": "\"Source Han Sans SC\", \"Noto Sans SC\", \"PingFang SC\", \"Microsoft YaHei UI\", system-ui, sans-serif",
+  "fontMono": "\"JetBrains Mono\", \"Source Code Pro\", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+  "borderRadius": {
+    "sm": 10,
+    "md": 18,
+    "lg": 26,
+    "pill": 999
+  },
+  "shadowElevation": {
+    "card": "0 18px 40px rgba(0, 0, 0, 0.50)",
+    "floating": "0 28px 60px rgba(0, 0, 0, 0.68)"
+  },
+  "motionCurve": {
+    "settle": "cubic-bezier(0.18, 1, 0.3, 1)",
+    "exit": "cubic-bezier(0.4, 0, 1, 1)",
+    "enterDurationMs": 420,
+    "minReadingHoldMs": 900
+  },
+  "typographyScale1080p": {
+    "heroNumberPx": 104,
+    "titlePx": 58,
+    "bodyPx": 38,
+    "minReadablePx": 28,
+    "subtitlePx": 46
+  }
+}

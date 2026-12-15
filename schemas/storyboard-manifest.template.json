@@ -1,0 +1,118 @@
+{
+  "schemaVersion": 1,
+  "project_id": "demo-60s-express",
+  "tier": "express",
+  "engine": "hyperframes",
+  "structure_id": "conflict-ledger-60s",
+  "skin_id": "warm-editorial",
+  "platform": "douyin",
+  "aspect_ratio": "9:16",
+  "fps": 30,
+  "audio_master": {
+    "source_path": "audio/voice-master.wav",
+    "duration_sec": 12.0,
+    "script_segments": [
+      {
+        "id": "S01",
+        "start_s": 0.0,
+        "end_s": 6.0,
+        "text": "先看真实耗时账单，同样一步操作差距有五倍。"
+      },
+      {
+        "id": "S02",
+        "start_s": 6.0,
+        "end_s": 12.0,
+        "text": "拆开看背后的三个关键动作，每一步都有对应证据。"
+      }
+    ]
+  },
+  "constraints": {
+    "max_consecutive_same_mechanism": 2,
+    "max_mechanism_share": 0.45,
+    "allow_commercial_only": true
+  },
+  "segments": [
+    {
+      "id": "SEG01",
+      "script_segment_id": "S01",
+      "start_s": 0.0,
+      "end_s": 6.0,
+      "visual_route": "parametric-code",
+      "visible_action": "两列耗时账单数字滚动落定并高亮 5 倍差额",
+      "selected_mechanism_id": "metric-ledger-roll",
+      "source_file": "src/scenes/seg01.mjs",
+      "candidates": [
+        {
+          "id": "metric-ledger-roll",
+          "name": "账单滚数差额卡",
+          "source": "builtin-catalog",
+          "license": "MIT",
+          "decision": "selected",
+          "reason": "能够同步呈现旧耗时、新耗时与差额倍率，贴合数字冲突句"
+        },
+        {
+          "id": "dual-state-compare",
+          "name": "双态并排对比板",
+          "source": "builtin-catalog",
+          "license": "MIT",
+          "decision": "rejected",
+          "reason": "偏向定性方案对比，对数字滚动落定与差额冲击表达较弱"
+        },
+        {
+          "id": "verdict-pill-banner",
+          "name": "结论胶囊条",
+          "source": "builtin-catalog",
+          "license": "MIT",
+          "decision": "rejected",
+          "reason": "只适合收口抛结论，无法展示前后两笔耗时的对比过程"
+        }
+      ],
+      "keyframe": {
+        "path": "keyframes/SEG01.png",
+        "sha256": "",
+        "human_reviewed": false
+      }
+    },
+    {
+      "id": "SEG02",
+      "script_segment_id": "S02",
+      "start_s": 6.0,
+      "end_s": 12.0,
+      "visual_route": "parametric-code",
+      "visible_action": "三条动作清单逐条展开并勾选完成态",
+      "selected_mechanism_id": "step-checklist-tick",
+      "source_file": "src/scenes/seg02.mjs",
+      "candidates": [
+        {
+          "id": "step-checklist-tick",
+          "name": "步骤清单逐条勾选",
+          "source": "builtin-catalog",
+          "license": "MIT",
+          "decision": "selected",
+          "reason": "直接匹配三个关键动作的顺序展开与完成确认节奏"
+        },
+        {
+          "id": "list-to-canvas-flow",
+          "name": "列表展开为画布",
+          "source": "builtin-catalog",
+          "license": "MIT",
+          "decision": "rejected",
+          "reason": "更适合需要展开长细节卡片的 3 分钟深度讲解，60 秒略重"
+        },
+        {
+          "id": "evidence-quote-card",
+          "name": "证据引用卡片",
+          "source": "builtin-catalog",
+          "license": "MIT",
+          "decision": "rejected",
+          "reason": "仅承接单条引用原文，难以同时表达三步动作结构"
+        }
+      ],
+      "keyframe": {
+        "path": "keyframes/SEG02.png",
+        "sha256": "",
+        "human_reviewed": false
+      }
+    }
+  ]
+}

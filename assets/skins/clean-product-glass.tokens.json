@@ -1,0 +1,56 @@
+{
+  "schemaVersion": "1.0",
+  "id": "clean-product-glass",
+  "name": "通透产品磨砂",
+  "description": "清亮冰灰底面配合纯净白卡、柔焦毛玻璃与克制海蓝主色，凸显软件界面原貌，适合产品宣传片与工作台功能演示。",
+  "license": "MIT",
+  "moodTags": [
+    "产品宣传",
+    "SaaS演示",
+    "现代通透",
+    "界面友好"
+  ],
+  "recommendedPlatforms": [
+    "bilibili",
+    "channels",
+    "xiaohongshu",
+    "youtube"
+  ],
+  "canvasBg": "#EEF2F6",
+  "surface": "#FFFFFF",
+  "surfaceElevated": "#F8FAFC",
+  "glassOverlay": "rgba(255, 255, 255, 0.74)",
+  "borderSubtle": "rgba(15, 23, 42, 0.10)",
+  "textPrimary": "#0F172A",
+  "textSecondary": "#475569",
+  "accentPrimary": "#2563EB",
+  "accentSecondary": "#0EA5E9",
+  "statusSafe": "#059669",
+  "statusDanger": "#DC2626",
+  "fontDisplay": "\"Source Han Sans SC\", \"Noto Sans SC\", \"PingFang SC\", \"Microsoft YaHei UI\", system-ui, sans-serif",
+  "fontBody": "\"Source Han Sans SC\", \"Noto Sans SC\", \"PingFang SC\", \"Microsoft YaHei UI\", system-ui, sans-serif",
+  "fontMono": "\"JetBrains Mono\", \"Source Code Pro\", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+  "borderRadius": {
+    "sm": 12,
+    "md": 20,
+    "lg": 28,
+    "pill": 999
+  },
+  "shadowElevation": {
+    "card": "0 16px 38px rgba(15, 23, 42, 0.08)",
+    "floating": "0 26px 58px rgba(15, 23, 42, 0.14)"
+  },
+  "motionCurve": {
+    "settle": "cubic-bezier(0.22, 1, 0.36, 1)",
+    "exit": "cubic-bezier(0.4, 0, 0.9, 1)",
+    "enterDurationMs": 460,
+    "minReadingHoldMs": 950
+  },
+  "typographyScale1080p": {
+    "heroNumberPx": 94,
+    "titlePx": 54,
+    "bodyPx": 36,
+    "minReadablePx": 26,
+    "subtitlePx": 42
+  }
+}

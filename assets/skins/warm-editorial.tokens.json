@@ -1,0 +1,56 @@
+{
+  "schemaVersion": "1.0",
+  "id": "warm-editorial",
+  "name": "温润纪实卡片",
+  "description": "柔和暖米白画布搭配深炭墨正文与琥珀棕重点标记，长时间阅读不刺眼，适合知识科普、商业拆解与方法论讲解。",
+  "license": "MIT",
+  "moodTags": [
+    "知识科普",
+    "人文商业",
+    "清爽耐读",
+    "方法拆解"
+  ],
+  "recommendedPlatforms": [
+    "bilibili",
+    "xiaohongshu",
+    "channels",
+    "youtube"
+  ],
+  "canvasBg": "#F6F3EC",
+  "surface": "#FFFFFF",
+  "surfaceElevated": "#EFEAE0",
+  "glassOverlay": "rgba(255, 252, 245, 0.82)",
+  "borderSubtle": "rgba(30, 27, 24, 0.12)",
+  "textPrimary": "#1C1917",
+  "textSecondary": "#57534E",
+  "accentPrimary": "#C26D1F",
+  "accentSecondary": "#0F766E",
+  "statusSafe": "#15803D",
+  "statusDanger": "#B91C1C",
+  "fontDisplay": "\"Source Han Sans SC\", \"Noto Sans SC\", \"PingFang SC\", \"Microsoft YaHei UI\", system-ui, sans-serif",
+  "fontBody": "\"LXGW WenKai\", \"Source Han Sans SC\", \"Noto Sans SC\", \"PingFang SC\", \"Microsoft YaHei UI\", sans-serif",
+  "fontMono": "\"Source Code Pro\", \"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+  "borderRadius": {
+    "sm": 8,
+    "md": 16,
+    "lg": 24,
+    "pill": 999
+  },
+  "shadowElevation": {
+    "card": "0 14px 34px rgba(28, 25, 23, 0.08)",
+    "floating": "0 24px 52px rgba(28, 25, 23, 0.14)"
+  },
+  "motionCurve": {
+    "settle": "cubic-bezier(0.2, 0.95, 0.32, 1)",
+    "exit": "cubic-bezier(0.4, 0, 0.9, 1)",
+    "enterDurationMs": 520,
+    "minReadingHoldMs": 1000
+  },
+  "typographyScale1080p": {
+    "heroNumberPx": 92,
+    "titlePx": 54,
+    "bodyPx": 36,
+    "minReadablePx": 26,
+    "subtitlePx": 42
+  }
+}

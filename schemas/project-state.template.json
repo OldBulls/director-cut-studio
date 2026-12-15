@@ -1,0 +1,80 @@
+{
+  "schemaVersion": 1,
+  "projectId": "demo-60s-express",
+  "title": "示例：60秒知识口播快产",
+  "tier": "express",
+  "platform": "douyin",
+  "aspectRatio": "9:16",
+  "engine": "hyperframes",
+  "style": {
+    "structureId": "conflict-ledger-60s",
+    "skinId": "warm-editorial",
+    "lockedAt": "2026-12-16T00:00:00.000Z",
+    "history": []
+  },
+  "stage": "brief",
+  "stages": {
+    "brief": {
+      "technical_passed": true,
+      "human_approved": false,
+      "evidence": null,
+      "reviewer": "",
+      "note": "项目已初始化，待补充脚本与需求确认",
+      "updated_at": "2026-12-16T00:00:00.000Z"
+    },
+    "breakdown": {
+      "technical_passed": false,
+      "human_approved": false,
+      "evidence": null,
+      "reviewer": "",
+      "note": "",
+      "updated_at": null
+    },
+    "plan": {
+      "technical_passed": false,
+      "human_approved": false,
+      "evidence": null,
+      "reviewer": "",
+      "note": "",
+      "updated_at": null
+    },
+    "keyframes": {
+      "technical_passed": false,
+      "human_approved": false,
+      "evidence": null,
+      "reviewer": "",
+      "note": "",
+      "updated_at": null
+    },
+    "render": {
+      "technical_passed": false,
+      "human_approved": false,
+      "evidence": null,
+      "reviewer": "",
+      "note": "",
+      "updated_at": null
+    },
+    "audio_qa": {
+      "technical_passed": false,
+      "human_approved": false,
+      "evidence": null,
+      "reviewer": "",
+      "note": "",
+      "updated_at": null
+    },
+    "draft_ready": {
+      "technical_passed": false,
+      "human_approved": false,
+      "evidence": null,
+      "reviewer": "",
+      "note": "",
+      "updated_at": null
+    }
+  },
+  "publish_policy": {
+    "auto_publish_allowed": false,
+    "note": "最高止步于 draft_ready，最终审核与发布必须由创作者本人手动完成"
+  },
+  "created_at": "2026-12-16T00:00:00.000Z",
+  "updated_at": "2026-12-16T00:00:00.000Z"
+}

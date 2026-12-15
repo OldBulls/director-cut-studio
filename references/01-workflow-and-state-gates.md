@@ -1,0 +1,60 @@
+# 工作流分档、诚实状态机与真源视觉路由
+
+本文档规定 `director-cut-studio` 的双档复杂度分流、七阶段诚实状态机、人机确认边界与六类真源视觉路由规则。
+
+## 1. 双档复杂度自动分流（Express vs Flagship）
+
+开工初始化项目（`project-ctl.mjs init`）时，按目标时长、平台形态与用户意图选择档位；两档共用同一套清单结构与安全底线门禁，仅伸缩人工停顿次数：
+
+| 对比维度 | **Express 快产档**（`--tier express`） | **Flagship 精品档**（`--tier flagship`） |
+| --- | --- | --- |
+| **适用片型** | 60–90 秒竖屏知识口播、痛点算账、单点功能快评 | 2–8 分钟横屏深度实机演示、产品首发宣传片、拟沉淀为模板的重点片 |
+| **母钟锁定要求** | 强制（无真实母钟音频前不得进入 `render`） | 强制（母钟锁定并过无偏发音检查后才进入渲染） |
+| **人工确认节点** | 文稿已锁且用户明确要求「直接出片」时，可在内部门禁全过后直达 `draft_ready`；否则在 `keyframes` 确认 1 次 | **至少 2 次人工拍板**：① `brief/plan` 确认文稿、风格锁与预算；② `keyframes` 边听母钟音频切片边审看真实关键帧与接缝 |
+| **高风险镜头预审** | 脚本校验关键帧哈希、字幕单行与安全区 | 额外挑最长文案、复杂实机录屏与跨段交接镜头做动态试片与无上下文盲看复述 |
+
+## 2. 七阶段诚实状态机与推进规则
+
+项目状态保存在 `<project-dir>/director-project.json`（模板见 `schemas/project-state.template.json`），由 `scripts/project-ctl.mjs` 统一维护，**严禁手改 JSON 跳级或伪造审批状态**：
+
+```text
+brief ──► breakdown ──► plan ──► keyframes ──► render ──► audio_qa ──► draft_ready
+                                                                          │
+                                                    （止步于待审草稿，严禁自动触发公开发布）
+```
+
+### 核心诚实度约束
+
+1. **`technical_passed` 与 `human_approved` 物理分离**：
+   - 脚本校验通过仅更新当前阶段的 `technical_passed: true` 并绑定 `evidence` 文件路径；
+   - 只有收到创作者本人明确确认后，才允许传 `--human-approved` 记录人工批准；**严禁将脚本退出码 `0` 表述为「用户已认可」或「视觉审美已达标」**。
+2. **禁止跳级与禁止自动发布**：
+   - 未完成前序阶段证据绑定时，`project-ctl.mjs advance` 返回退出码 `1` 阻断推进；
+   - 状态机终点固定为 `draft_ready`（`auto_publish_allowed: false`），任何脚本与 Agent 均不得代点各平台的公开发布按钮。
+3. **显式风格锁（`lock-style`）**：
+   - 进入 `plan` 前必须通过 `project-ctl.mjs lock-style` 显式锁定本期 `structureId` 与 `skinId`；中途更换风格必须留存变更记录并重跑受影响关键帧，禁止静默套用新皮肤覆盖既有工程。
+
+### 七阶段输入、门禁与证据对照表
+
+| 阶段 ID | 核心职责 | 必过门禁 / 检查动作 | 推进所需关键证据（`--evidence`） |
+| --- | --- | --- | --- |
+| `brief` | 明确受众、核心论点、双轨文稿、平台画幅与 `$0` 本机或付费预算边界 | 违禁导流词扫描；若含付费生成请求，须先获用户预算授权 | 锁定后的文稿或项目简报文档 |
+| `breakdown` | （有参考片时）拆解参考视频节奏与原创改造方案；（无参考片时）登记原创结构说明 | `ref-breakdown.mjs validate`（核验 `adapt_plan` 与零原片盗用） | `reference-breakdown.json` |
+| `plan` | 基于真实母钟时长切分段落，完成每段视觉路由与 Top-3 机制选型 | `component-gate.mjs check --stage plan`（100% 覆盖、理由齐全、许可合规） | `storyboard-manifest.json` |
+| `keyframes` | 由场景代码带入本期真实最长文案与真实截图产出关键帧及接缝帧 | `component-gate.mjs check --stage keyframes` + `keyframe-manifest.mjs verify` | `keyframes-manifest.json`（及可选 `contact-sheet.png`） |
+| `render` | 调用 `hyperframes` 或 `remotion` 完成分段/全片渲染与动态自检 | 解码完整性、单行字幕零孤字、20:9 安全区、无自绘进度条、无死定格慢推 | 渲染预览或主画面视频文件 |
+| `audio_qa` | 无偏中英专名发音盲转复核、音效/BGM 让位混音、响度真峰值与逐句审听 | 真峰值 `≤ -1.0 dBTP`、综合响度达标、100% 逐句四项监听零未解故障 | 音频质检报告与逐句监听表 |
+| `draft_ready` | 导出带 `faststart` 的最终 MP4 与平台原生章节文件，执行隐私边界扫描 | `project-ctl.mjs verify-boundary`（零私有绝对路径、零密钥、零受限字体打包） | 最终交付清单与 `native-chapters.json` |
+
+## 3. 六类真源视觉路由与事实红线
+
+在 `storyboard-manifest.json` 的每个 `segments[]` 中，必须按信息证据职责显式声明 `visual_route`（全技能分镜清单、结构模板 `allowedRoutes` 与 `component-gate.mjs` 仅接受以下 6 个唯一合法枚举值，留空或填写未定义值均直接报错并以退出码 `1` 阻断）：
+
+| 视觉路由值 | 适用内容 | 硬性质量与事实红线 |
+| --- | --- | --- |
+| `parametric-code` | 核心数字对比、步骤清单、关系流图、终端回显、结论收束 | 必须采用参数化代码实时渲染真实文案，禁止用无法改底层数据的预烘焙死视频贴字幕框充数 |
+| `real_capture` | 软件界面操作、网页实机演示、命令行真实运行过程 | 上屏前必做逐秒凭证排查与安全区间夹断；目标区域推近 1.6–2.4 倍保证可读，禁整窗小字干播 |
+| `official_evidence` | 公开规范条款、学术论文、官方公告、真实后台账单截图 | 必须使用真实来源并标注出处；**严禁伪造看似官网、权威媒体或系统后台的假网页/假界面** |
+| `sourced_chart` | 成本递增曲线、实测跑分对比、市场统计图表 | 图形几何比例必须由真实数值驱动并在画内注明口径来源，严禁编造无出处统计数字 |
+| `real_footage` | 真人出镜口播（A-roll）、产品硬件实拍、现场纪实画面 | 保持人物眼神、口型与自然气口连贯，无关路人或未授权他人在场画面不上屏 |
+| `optional_gen_media` | 纯氛围隐喻空镜、无文字物理场景示意（默认关闭） | **必须先过预算授权闸门**；严禁让生图/生视频模型直接绘制汉字、品牌名、精确数字或充当实机操作证据 |

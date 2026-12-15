@@ -1,0 +1,97 @@
+{
+  "schemaVersion": "1.0",
+  "id": "myth-vs-truth-split",
+  "name": "误区拆穿双态对照",
+  "summary": "围绕行业常见误解或低效惯性做法，通过直观的「旧做法踩坑 vs 新做法兑现」同屏或接力对照完成认知刷新。",
+  "recommendedTier": "express",
+  "platforms": [
+    "douyin",
+    "xiaohongshu",
+    "channels",
+    "bilibili"
+  ],
+  "contentTags": [
+    "认知纠偏",
+    "方法对比",
+    "避坑实操",
+    "前后改造",
+    "知识科普"
+  ],
+  "durationTargetSec": 70,
+  "durationRangeSec": {
+    "min": 45,
+    "max": 100
+  },
+  "beats": [
+    {
+      "beatId": "common-trap-expose",
+      "label": "直击高频误区",
+      "duty": "一句话点破多数人正在重复的吃力不讨好做法及其直接后果。",
+      "shareRatio": 0.18,
+      "durationHintSec": 13,
+      "allowedRoutes": [
+        "parametric-code",
+        "real_capture",
+        "official_evidence"
+      ],
+      "mechanismGroups": [
+        "双态反差对比",
+        "真实界面聚光推近"
+      ],
+      "retentionGoal": "先立住观众熟悉的错误现场，引发「我平时就是这么干的」共鸣。",
+      "handoffRule": "旧做法卡片向左或向上退让压暗，腾出主舞台给对照区。"
+    },
+    {
+      "beatId": "why-it-fails",
+      "label": "拆解失灵根因",
+      "duty": "用一处真实证据或数据点明旧做法为什么必然卡壳。",
+      "shareRatio": 0.24,
+      "durationHintSec": 17,
+      "allowedRoutes": [
+        "official_evidence",
+        "sourced_chart",
+        "real_capture"
+      ],
+      "mechanismGroups": [
+        "证据出处引用卡",
+        "数字滚数与账单"
+      ],
+      "retentionGoal": "每个判断绑定可见出处或实测现象，拒绝无根据说教。",
+      "handoffRule": "失灵节点被划线淘汰，焦点移交新路径入口。"
+    },
+    {
+      "beatId": "clean-replacement-demo",
+      "label": "新路径同题实测",
+      "duty": "在同一任务输入下展示新做法的三步执行过程与清晰结果。",
+      "shareRatio": 0.42,
+      "durationHintSec": 29,
+      "allowedRoutes": [
+        "real_capture",
+        "parametric-code"
+      ],
+      "mechanismGroups": [
+        "步骤清单打勾",
+        "录屏局部放大与光标演出",
+        "列表展开与画布移交"
+      ],
+      "retentionGoal": "步骤逐行点亮，动作与口播关键词零漂移同步，结果一屏可读。",
+      "handoffRule": "新旧两栏关键指标同屏落定完成终局对比。"
+    },
+    {
+      "beatId": "one-line-rule-card",
+      "label": "一屏可截图口诀",
+      "duty": "把新做法凝练成可随时照抄的判断卡或三步检查单。",
+      "shareRatio": 0.16,
+      "durationHintSec": 11,
+      "allowedRoutes": [
+        "parametric-code"
+      ],
+      "mechanismGroups": [
+        "步骤清单打勾",
+        "结论胶囊收束"
+      ],
+      "retentionGoal": "固定停稳至少 2 秒方便观众截图保存，提升收藏率。",
+      "handoffRule": "平稳收尾，无冗余弹窗。"
+    }
+  ]
+}

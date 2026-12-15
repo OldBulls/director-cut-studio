@@ -1,0 +1,56 @@
+{
+  "schemaVersion": "1.0",
+  "id": "obsidian-terminal",
+  "name": "曜石极客终端",
+  "description": "深邃碳黑画布搭配冷青主色与高对比等宽代码排版，适合开发工具、命令行实机、AI 工作流与硬核技术评测。",
+  "license": "MIT",
+  "moodTags": [
+    "极客实机",
+    "深色高对比",
+    "代码终端",
+    "技术架构"
+  ],
+  "recommendedPlatforms": [
+    "bilibili",
+    "youtube",
+    "channels",
+    "douyin"
+  ],
+  "canvasBg": "#0B0F17",
+  "surface": "#131A26",
+  "surfaceElevated": "#1B2434",
+  "glassOverlay": "rgba(15, 22, 34, 0.76)",
+  "borderSubtle": "rgba(148, 163, 184, 0.18)",
+  "textPrimary": "#F1F5F9",
+  "textSecondary": "#94A3B8",
+  "accentPrimary": "#22D3EE",
+  "accentSecondary": "#38BDF8",
+  "statusSafe": "#34D399",
+  "statusDanger": "#FB7185",
+  "fontDisplay": "\"Smiley Sans\", \"Source Han Sans SC\", \"Noto Sans SC\", \"PingFang SC\", \"Microsoft YaHei UI\", system-ui, sans-serif",
+  "fontBody": "\"Source Han Sans SC\", \"Noto Sans SC\", \"PingFang SC\", \"Microsoft YaHei UI\", system-ui, sans-serif",
+  "fontMono": "\"JetBrains Mono\", \"Source Code Pro\", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+  "borderRadius": {
+    "sm": 10,
+    "md": 18,
+    "lg": 26,
+    "pill": 999
+  },
+  "shadowElevation": {
+    "card": "0 20px 44px rgba(2, 6, 23, 0.55)",
+    "floating": "0 28px 64px rgba(2, 6, 23, 0.72)"
+  },
+  "motionCurve": {
+    "settle": "cubic-bezier(0.22, 1, 0.36, 1)",
+    "exit": "cubic-bezier(0.4, 0, 1, 1)",
+    "enterDurationMs": 480,
+    "minReadingHoldMs": 950
+  },
+  "typographyScale1080p": {
+    "heroNumberPx": 96,
+    "titlePx": 56,
+    "bodyPx": 36,
+    "minReadablePx": 26,
+    "subtitlePx": 44
+  }
+}

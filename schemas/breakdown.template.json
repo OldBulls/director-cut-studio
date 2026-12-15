@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "title": "示例参考视频（请替换为实际分析对象标题）",
+    "origin_type": "url",
+    "reference_locator": "https://example.com/reference-video",
+    "duration_sec": 60,
+    "captured_at": "2026-12-16T00:00:00.000Z"
+  },
+  "rights": {
+    "media_reused": false,
+    "authorization_ref": "",
+    "note": "仅分析镜头节奏、信息结构与叙事转折，不复用任何原片画面、音频或受限素材"
+  },
+  "pacing": {
+    "target_tier": "express",
+    "estimated_cuts_per_min": 22,
+    "hook_sec": 3.0
+  },
+  "segments": [
+    {
+      "id": "B01",
+      "start_s": 0.0,
+      "end_s": 4.5,
+      "anchor_word": "第一句话里的核心数字或反差词",
+      "shot_type": "hook-metric",
+      "visual_route": "parametric-code",
+      "why_it_works": "前 3 秒用具体数字差额制造认知冲突，视线直接锁定焦点",
+      "adapt_plan": "改为本期真实业务指标对比，使用自有配色皮肤与全新文案重新编排"
+    }
+  ]
+}

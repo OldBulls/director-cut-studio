@@ -1,0 +1,100 @@
+{
+  "schemaVersion": "1.0",
+  "id": "tier-benchmark-rank",
+  "name": "多维横评排位榜",
+  "summary": "按统一实测标尺对多个工具、路线或配置方案逐一定级入榜，兼顾快节奏悬念与结构化选型结论。",
+  "recommendedTier": "flagship",
+  "platforms": [
+    "bilibili",
+    "xiaohongshu",
+    "douyin",
+    "youtube"
+  ],
+  "contentTags": [
+    "工具横评",
+    "选型指南",
+    "梯度排行",
+    "方案对比",
+    "年度盘点"
+  ],
+  "durationTargetSec": 140,
+  "durationRangeSec": {
+    "min": 75,
+    "max": 240
+  },
+  "beats": [
+    {
+      "beatId": "criteria-and-board-init",
+      "label": "立标尺与亮空榜",
+      "duty": "交代本次横评的真实测试样本与 2 至 3 条硬核评判维度，建立分级面板。",
+      "shareRatio": 0.14,
+      "durationHintSec": 20,
+      "allowedRoutes": [
+        "parametric-code",
+        "official_evidence"
+      ],
+      "mechanismGroups": [
+        "列表展开与画布移交",
+        "步骤清单打勾"
+      ],
+      "retentionGoal": "前 5 秒亮明评判标准与反直觉悬念（例如热门方案为何未进首档）。",
+      "handoffRule": "分级面板退居背景或侧栏持久锚定，第一个候选对象放大入场。"
+    },
+    {
+      "beatId": "candidates-round-by-round",
+      "label": "逐席实测落位",
+      "duty": "按戏剧张力顺序逐个展示候选方案的实测证据、优缺点及落榜或晋级动作。",
+      "shareRatio": 0.56,
+      "durationHintSec": 78,
+      "allowedRoutes": [
+        "real_capture",
+        "sourced_chart",
+        "official_evidence",
+        "parametric-code"
+      ],
+      "mechanismGroups": [
+        "列表展开与画布移交",
+        "真实界面聚光推近",
+        "数字滚数与账单",
+        "证据出处引用卡"
+      ],
+      "retentionGoal": "每个候选遵循「亮证据 → 给判词 → 图标飞入对应梯度行」的清晰节奏。",
+      "handoffRule": "前序候选归位静默，当前候选单独占据主视觉焦点。"
+    },
+    {
+      "beatId": "unexpected-winner-deep-dive",
+      "label": "首推方案深拆",
+      "duty": "对综合表现最优或性价比最高的方案补一段关键实机细节，解释胜出原因。",
+      "shareRatio": 0.18,
+      "durationHintSec": 25,
+      "allowedRoutes": [
+        "real_capture",
+        "sourced_chart",
+        "parametric-code"
+      ],
+      "mechanismGroups": [
+        "录屏局部放大与光标演出",
+        "终端与代码指令输入",
+        "双态反差对比"
+      ],
+      "retentionGoal": "用可复现的实测细节支撑最高评级，避免主观吹捧。",
+      "handoffRule": "首推方案归入榜首行并点亮全景总榜。"
+    },
+    {
+      "beatId": "scenario-routing-summary",
+      "label": "按人群对号入座",
+      "duty": "一屏呈现完整定级总榜与不同预算或硬件条件下的选型建议。",
+      "shareRatio": 0.12,
+      "durationHintSec": 17,
+      "allowedRoutes": [
+        "parametric-code"
+      ],
+      "mechanismGroups": [
+        "时间轴与阶梯演进",
+        "结论胶囊收束"
+      ],
+      "retentionGoal": "给不同需求观众明确答案并留足截图阅读时间。",
+      "handoffRule": "总榜停稳收尾。"
+    }
+  ]
+}

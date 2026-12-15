@@ -1,0 +1,118 @@
+{
+  "schemaVersion": "1.0",
+  "id": "live-proof-walkthrough-3m",
+  "name": "深度实机验真 3 分钟",
+  "summary": "针对复杂工具或技术方案，以真实工作流痛点切入，连续通过多场景实机证据演示能力，再补齐安全边界与总结。",
+  "recommendedTier": "flagship",
+  "platforms": [
+    "bilibili",
+    "youtube",
+    "channels"
+  ],
+  "contentTags": [
+    "实机演示",
+    "工作流教学",
+    "产品评测",
+    "技术科普",
+    "多文档协同"
+  ],
+  "durationTargetSec": 190,
+  "durationRangeSec": {
+    "min": 150,
+    "max": 260
+  },
+  "beats": [
+    {
+      "beatId": "pain-real-desk",
+      "label": "真实案头困局",
+      "duty": "还原多格式文件堆积、传统手工搬运报错或信息遗漏的高频工作现场。",
+      "shareRatio": 0.15,
+      "durationHintSec": 28,
+      "allowedRoutes": [
+        "real_capture",
+        "parametric-code",
+        "real_footage"
+      ],
+      "mechanismGroups": [
+        "多资料流汇聚",
+        "双态反差对比"
+      ],
+      "retentionGoal": "第一屏即呈现可感知的混乱成本与报错证据，迅速切入实机目标。",
+      "handoffRule": "多份散落资料卡沿轨迹汇入统一接入通道，过渡到第一章转场卡。"
+    },
+    {
+      "beatId": "architecture-one-screen",
+      "label": "一屏原理定锚",
+      "duty": "用极简空间关系图讲清数据从哪来、经由什么机制处理、输出到哪里。",
+      "shareRatio": 0.17,
+      "durationHintSec": 32,
+      "allowedRoutes": [
+        "parametric-code",
+        "official_evidence"
+      ],
+      "mechanismGroups": [
+        "章节转场卡",
+        "多资料流汇聚",
+        "列表展开与画布移交"
+      ],
+      "retentionGoal": "同屏信息块不超过 4 个，随讲解逐块推近点亮，拒绝满屏小字架构图。",
+      "handoffRule": "架构图中的执行节点放大变形为真实终端或应用窗口。"
+    },
+    {
+      "beatId": "live-demo-sequence",
+      "label": "多轮实机硬证据",
+      "duty": "连续演示 2 至 3 个递进的真实操作回合（输入指令、跨源核验、输出精确出处）。",
+      "shareRatio": 0.42,
+      "durationHintSec": 80,
+      "allowedRoutes": [
+        "real_capture",
+        "official_evidence",
+        "parametric-code"
+      ],
+      "mechanismGroups": [
+        "终端与代码指令输入",
+        "录屏局部放大与光标演出",
+        "真实界面聚光推近",
+        "证据出处引用卡"
+      ],
+      "retentionGoal": "录屏推近至 1.6 至 2.4 倍保证字高可读，剪除漫长空等，关键结果加聚光停稳。",
+      "handoffRule": "实机输出结果行抽离抬升为独立核验卡片，衔接边界说明。"
+    },
+    {
+      "beatId": "boundary-and-guardrail",
+      "label": "边界与风控防线",
+      "duty": "诚实交代适用上限、权限隔离或防滥用机制，建立专业可信度。",
+      "shareRatio": 0.15,
+      "durationHintSec": 29,
+      "allowedRoutes": [
+        "parametric-code",
+        "sourced_chart",
+        "official_evidence"
+      ],
+      "mechanismGroups": [
+        "步骤清单打勾",
+        "数字滚数与账单",
+        "证据出处引用卡"
+      ],
+      "retentionGoal": "把抽象规则转成可视化的额度条或开关状态变化，不念空洞免责声明。",
+      "handoffRule": "防线清单全部打勾后收拢为终局总结卡。"
+    },
+    {
+      "beatId": "takeaway-and-topic-poll",
+      "label": "三点复盘与选题征集",
+      "duty": "浓缩三条可执行要点，邀请观众在评论区投票选出下一期实测场景。",
+      "shareRatio": 0.11,
+      "durationHintSec": 21,
+      "allowedRoutes": [
+        "parametric-code",
+        "real_footage"
+      ],
+      "mechanismGroups": [
+        "步骤清单打勾",
+        "结论胶囊收束"
+      ],
+      "retentionGoal": "清晰停稳供截图收藏，结尾自然落定无突兀黑屏。",
+      "handoffRule": "末帧稳定保持至整片音频结束。"
+    }
+  ]
+}
