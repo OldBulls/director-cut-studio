@@ -14,11 +14,11 @@
  * - 运行时项目文件命名为 director-project.json（跨平台原子写入 + 排他锁）。
  *
  * 用法：
- *   node scripts/project-ctl.mjs init --dir <proj> --title <标题> [--tier express|flagship] [--engine hyperframes|remotion|custom] [--structure <id>] [--skin <id>] [--platform <p>] [--aspect-ratio <r>] [--force] [--json]
+ *   node scripts/project-ctl.mjs init --dir <proj> --title <标题> [--tier express|flagship] [--engine hyperframes|remotion|custom] [--content-kind knowledge|product] [--product-brief <pb.json>] [--structure <id>] [--skin <id>] [--platform <p>] [--aspect-ratio <r>] [--force] [--json]
  *   node scripts/project-ctl.mjs status --dir <proj> [--json]
  *   node scripts/project-ctl.mjs lock-style --dir <proj> [--structure <id>] [--skin <id>] [--engine <e>] [--reason <说明>] [--json]
  *   node scripts/project-ctl.mjs authorize-direct --dir <proj> --script-locked --direct-note <用户直出指令> [--authorized-by <授权人>] [--script-evidence <锁定文稿>] [--json]
- *   node scripts/project-ctl.mjs advance --dir <proj> --to <stage> [--evidence <文件>] [--human-approved] [--reviewer <姓名>] [--note <说明>] [--express-direct --script-locked --direct-note <用户直出指令>] [--json]
+ *   node scripts/project-ctl.mjs advance --dir <proj> --to <stage> [--evidence <文件>] [--catalog <catalog.json>] [--shot-index <shot-index.json>] [--product-brief <pb.json>] [--human-approved] [--reviewer <姓名>] [--note <说明>] [--express-direct --script-locked --direct-note <用户直出指令>] [--json]
  *   node scripts/project-ctl.mjs verify-boundary --dir <proj> [--export-dir <子目录>] [--json]
  */
 import fs from 'node:fs';
@@ -39,6 +39,9 @@ import {
   sha256File,
   writeJsonAtomic,
 } from './lib/fs-safe.mjs';
+import { BUILTIN_CATALOG_PATH, resolveOfficialVideoAssetPaths } from './lib/official-assets.mjs';
+import { hasProductManifestFeatures, runComponentGate } from './component-gate.mjs';
+import { verifyKeyframes } from './keyframe-manifest.mjs';
 
 export const PROJECT_RECORD_FILE = 'director-project.json';
 export const PROJECT_LOCK_FILE = '.director-project.lock';
@@ -55,6 +58,7 @@ export const STAGES = Object.freeze([
 
 export const VALID_TIERS = new Set(['express', 'flagship']);
 export const VALID_ENGINES = new Set(['hyperframes', 'remotion', 'custom']);
+export const VALID_CONTENT_KINDS = new Set(['knowledge', 'product']);
 const EVIDENCE_REQUIRED_STAGES = new Set(['plan', 'keyframes', 'render', 'audio_qa', 'draft_ready']);
 const TEXT_SCAN_EXTS = new Set([
   '.md', '.txt', '.json', '.js', '.mjs', '.cjs', '.ts', '.tsx', '.py',
@@ -281,6 +285,7 @@ function computeStatusSummary(record) {
     title: record.title,
     tier: record.tier,
     engine: record.engine,
+    content_kind: record.content_kind || null,
     style: record.style,
     stage: currentStage,
     technical_passed: Boolean(currentMeta.technical_passed),
@@ -296,12 +301,35 @@ function computeStatusSummary(record) {
   };
 }
 
+export function resolveEffectiveContentKind(projectDir, record, manifestObj, fsMod = fs) {
+  const hasBriefFile = fsMod.existsSync(path.join(projectDir, 'product-brief.json'));
+  const hasBriefField = Boolean(String(record?.productBriefPath || '').trim());
+  const hasProductStructure = record?.style?.structureId === 'product-value-ab-roll';
+  const hasManifestProduct = hasProductManifestFeatures(manifestObj);
+  const hasAnyProductArtifact = hasBriefFile || hasBriefField || hasProductStructure || hasManifestProduct;
+
+  if (record?.content_kind === 'product') {
+    return { ok: true, contentKind: 'product' };
+  }
+  if (hasAnyProductArtifact) {
+    return {
+      ok: false,
+      exitCode: EXIT_GATE_FAIL,
+      code: 'LEGACY_PROJECT_CONTAINS_PRODUCT_ARTIFACTS',
+      error: '项目未声明为 content_kind="product"（缺失或为 knowledge），但检测到 product-brief.json / 产品结构 / 产品分镜字段；已按零静默升档规则阻断且零写盘，请先显式锁定为产品项目后再推进',
+    };
+  }
+  return { ok: true, contentKind: 'knowledge' };
+}
+
 export function initProject({
   dir,
   title,
   projectId = '',
   tier = 'express',
   engine = 'hyperframes',
+  contentKind = '',
+  productBrief = '',
   structureId = '',
   skinId = '',
   platformName = 'douyin',
@@ -329,6 +357,16 @@ export function initProject({
     err.code = 'BAD_INPUT';
     throw err;
   }
+  const cleanKind = String(contentKind || '').trim();
+  if (cleanKind && !VALID_CONTENT_KINDS.has(cleanKind)) {
+    const err = new Error(`无效 --content-kind "${cleanKind}"，仅允许：knowledge / product`);
+    err.code = 'BAD_INPUT';
+    throw err;
+  }
+  const resolvedContentKind =
+    cleanKind === 'product' || Boolean(String(productBrief || '').trim()) || structureId === 'product-value-ab-roll'
+      ? 'product'
+      : 'knowledge';
 
   const projDir = resolvePathSafe(dir, fsMod);
   fsMod.mkdirSync(projDir, { recursive: true });
@@ -353,11 +391,20 @@ export function initProject({
   }
 
   const resolvedAspect = aspectRatio || (tier === 'express' ? '9:16' : '16:9');
+  let resolvedBriefField = null;
+  if (productBrief && String(productBrief).trim()) {
+    const pbAbs = path.isAbsolute(productBrief) ? path.resolve(productBrief) : path.resolve(projDir, productBrief);
+    resolvedBriefField = isInsideDir(pbAbs, projDir, { fsMod })
+      ? path.relative(projDir, resolvePathSafe(pbAbs, fsMod)).split(path.sep).join('/')
+      : pbAbs;
+  }
   const record = {
     schemaVersion: 1,
     projectId: projectId || slugifyId(title),
     title: String(title).trim(),
     tier,
+    content_kind: resolvedContentKind,
+    ...(resolvedBriefField ? { productBriefPath: resolvedBriefField } : {}),
     platform: String(platformName || 'douyin').trim(),
     aspectRatio: resolvedAspect,
     engine,
@@ -438,7 +485,12 @@ export function lockProjectStyle({
     if (record.style.structureId || record.style.skinId) {
       record.style.history.push(prev);
     }
-    if (structureId) record.style.structureId = structureId;
+    if (structureId) {
+      record.style.structureId = structureId;
+      if (structureId === 'product-value-ab-roll') {
+        record.content_kind = 'product';
+      }
+    }
     if (skinId) record.style.skinId = skinId;
     if (engine) record.engine = engine;
     record.style.lockedAt = now;
@@ -493,6 +545,9 @@ export function advanceProjectStage({
   dir,
   to,
   evidence = '',
+  catalogPath = '',
+  shotIndexPath = '',
+  productBriefPath = '',
   humanApproved = false,
   reviewer = '',
   note = '',
@@ -643,6 +698,234 @@ export function advanceProjectStage({
         code: 'EVIDENCE_REQUIRED',
         error: `阶段 ${targetStage} 必须提供 --evidence <产物或门禁报告文件> 进行客观验真`,
       };
+    }
+
+    // plan 与 keyframes 阶段强制执行组件门禁（与 verifyKeyframes 联动），失败零写盘
+    const isHumanOnlyRefresh =
+      !evidence && parseBoolFlag(humanApproved) && Boolean(record.stages?.[targetStage]?.technical_passed);
+
+    if ((targetStage === 'plan' || targetStage === 'keyframes') && !isHumanOnlyRefresh) {
+      const evInput = evidence || evidenceObj?.path || '';
+      const evAbs = path.isAbsolute(evInput) ? path.resolve(evInput) : path.resolve(projDir, evInput);
+
+      const resolveGateParams = (contentKind) => {
+        if (contentKind === 'product') {
+          const official = resolveOfficialVideoAssetPaths({ catalogPath, shotIndexPath, fsMod });
+          const pb =
+            productBriefPath
+              ? path.resolve(productBriefPath)
+              : record.productBriefPath
+                ? path.resolve(projDir, record.productBriefPath)
+                : path.join(projDir, 'product-brief.json');
+          return {
+            mode: 'product-ab-roll',
+            catalogPath: official.catalogPath,
+            shotIndexPath: official.shotIndexPath,
+            productBriefPath: pb,
+          };
+        }
+        return {
+          mode: 'legacy-knowledge',
+          catalogPath: catalogPath ? path.resolve(catalogPath) : BUILTIN_CATALOG_PATH,
+          shotIndexPath: shotIndexPath ? path.resolve(shotIndexPath) : '',
+          productBriefPath: '',
+        };
+      };
+
+      if (targetStage === 'plan') {
+        let planManifest;
+        try {
+          planManifest = readJsonFile(evAbs, fsMod);
+        } catch (err) {
+          return {
+            ok: false,
+            exitCode: EXIT_GATE_FAIL,
+            code: 'COMPONENT_GATE_FAILED',
+            errors: [{ code: err.code || 'INVALID_JSON', segmentId: null, message: err.message }],
+            error: `无法解析 plan 分镜证据：${err.message}`,
+          };
+        }
+        const kindRes = resolveEffectiveContentKind(projDir, record, planManifest, fsMod);
+        if (!kindRes.ok) return kindRes;
+
+        const gParams = resolveGateParams(kindRes.contentKind);
+        const gateRes = runComponentGate({
+          manifestPath: evAbs,
+          manifestObj: planManifest,
+          stage: 'plan',
+          mode: gParams.mode,
+          catalogPath: gParams.catalogPath,
+          shotIndexPath: gParams.shotIndexPath,
+          productBriefPath: gParams.productBriefPath,
+          projectDir: projDir,
+          fsMod,
+          platform,
+        });
+        if (!gateRes.ok) {
+          return {
+            ok: false,
+            exitCode: EXIT_GATE_FAIL,
+            code: 'COMPONENT_GATE_FAILED',
+            errors: gateRes.errors,
+            gateResult: gateRes,
+            error: '推进至 plan 前组件选型门禁未通过（零写盘）',
+          };
+        }
+      }
+
+      if (targetStage === 'keyframes') {
+        const planEvRel = record.stages?.plan?.evidence?.path || '';
+        const planManifestAbs = planEvRel
+          ? path.isAbsolute(planEvRel)
+            ? path.resolve(planEvRel)
+            : path.resolve(projDir, planEvRel)
+          : '';
+        if (!planManifestAbs || !fsMod.existsSync(planManifestAbs)) {
+          return {
+            ok: false,
+            exitCode: EXIT_GATE_FAIL,
+            code: 'COMPONENT_GATE_FAILED',
+            errors: [{ code: 'PLAN_MANIFEST_NOT_FOUND', segmentId: null, message: '缺少已通过的 plan 分镜清单文件' }],
+            error: '推进至 keyframes 需要先存在有效的 plan 分镜清单',
+          };
+        }
+        const planManifest = readJsonFile(planManifestAbs, fsMod);
+        const kindRes = resolveEffectiveContentKind(projDir, record, planManifest, fsMod);
+        if (!kindRes.ok) return kindRes;
+
+        const gParams = resolveGateParams(kindRes.contentKind);
+        let kfDoc;
+        try {
+          kfDoc = readJsonFile(evAbs, fsMod);
+        } catch (err) {
+          return {
+            ok: false,
+            exitCode: EXIT_GATE_FAIL,
+            code: 'COMPONENT_GATE_FAILED',
+            errors: [{ code: err.code || 'INVALID_JSON', segmentId: null, message: err.message }],
+            error: `无法解析 keyframes 证据：${err.message}`,
+          };
+        }
+
+        if (Array.isArray(kfDoc?.frames)) {
+          const kfVerify = verifyKeyframes({
+            kfPath: evAbs,
+            requireHumanReview: false,
+            fsMod,
+            platform,
+          });
+          if (!kfVerify.ok) {
+            return {
+              ok: false,
+              exitCode: EXIT_GATE_FAIL,
+              code: 'COMPONENT_GATE_FAILED',
+              errors: kfVerify.errors,
+              verifyResult: kfVerify,
+              error: '推进至 keyframes 前关键帧清单魔数头/SHA-256 校验未通过（零写盘）',
+            };
+          }
+
+          const planSegIds = new Set((planManifest.segments || []).map((s) => String(s?.id || '').trim()).filter(Boolean));
+          const mapErrors = [];
+          const primaryKfBySeg = new Map();
+          const kfDir = path.dirname(evAbs);
+          const planDir = path.dirname(planManifestAbs);
+
+          for (const fr of kfDoc.frames) {
+            const segId = String(fr?.segment_id || '').trim();
+            if (!segId || !planSegIds.has(segId)) {
+              mapErrors.push({
+                code: 'KEYFRAME_UNKNOWN_SEGMENT_ID',
+                segmentId: segId || null,
+                message: `关键帧 ${fr?.id || '?'} 引用了分镜中不存在的 segment_id "${segId}"`,
+              });
+              continue;
+            }
+            if (fr.kind === 'keyframe') {
+              if (primaryKfBySeg.has(segId)) {
+                mapErrors.push({
+                  code: 'DUPLICATE_SEGMENT_KEYFRAME',
+                  segmentId: segId,
+                  message: `分镜 ${segId} 存在多条 kind="keyframe" 主关键帧记录`,
+                });
+                continue;
+              }
+              const absImg = path.isAbsolute(fr.path) ? path.resolve(fr.path) : path.resolve(kfDir, fr.path);
+              const relFromPlan = path.relative(planDir, absImg).split(path.sep).join('/');
+              primaryKfBySeg.set(segId, {
+                path: relFromPlan,
+                sha256: fr.sha256,
+                human_reviewed: Boolean(fr.human_reviewed),
+              });
+            }
+          }
+          if (mapErrors.length > 0) {
+            return {
+              ok: false,
+              exitCode: EXIT_GATE_FAIL,
+              code: 'COMPONENT_GATE_FAILED',
+              errors: mapErrors,
+              error: '关键帧清单与分镜段落映射校验失败（零写盘）',
+            };
+          }
+
+          const hydratedManifest = structuredClone(planManifest);
+          for (const seg of hydratedManifest.segments || []) {
+            const sid = String(seg?.id || '').trim();
+            if (primaryKfBySeg.has(sid)) {
+              seg.keyframe = primaryKfBySeg.get(sid);
+            } else {
+              delete seg.keyframe;
+            }
+          }
+
+          const gateRes = runComponentGate({
+            manifestPath: planManifestAbs,
+            manifestObj: hydratedManifest,
+            stage: 'keyframes',
+            mode: gParams.mode,
+            catalogPath: gParams.catalogPath,
+            shotIndexPath: gParams.shotIndexPath,
+            productBriefPath: gParams.productBriefPath,
+            projectDir: projDir,
+            fsMod,
+            platform,
+          });
+          if (!gateRes.ok) {
+            return {
+              ok: false,
+              exitCode: EXIT_GATE_FAIL,
+              code: 'COMPONENT_GATE_FAILED',
+              errors: gateRes.errors,
+              gateResult: gateRes,
+              error: '推进至 keyframes 前组件门禁校验未通过（零写盘）',
+            };
+          }
+        } else {
+          const gateRes = runComponentGate({
+            manifestPath: evAbs,
+            manifestObj: kfDoc,
+            stage: 'keyframes',
+            mode: gParams.mode,
+            catalogPath: gParams.catalogPath,
+            shotIndexPath: gParams.shotIndexPath,
+            productBriefPath: gParams.productBriefPath,
+            projectDir: projDir,
+            fsMod,
+            platform,
+          });
+          if (!gateRes.ok) {
+            return {
+              ok: false,
+              exitCode: EXIT_GATE_FAIL,
+              code: 'COMPONENT_GATE_FAILED',
+              errors: gateRes.errors,
+              gateResult: gateRes,
+              error: '推进至 keyframes 前组件门禁校验未通过（零写盘）',
+            };
+          }
+        }
+      }
     }
 
     // 推进至 draft_ready 时强制执行密钥、私有路径、内部软链与受限字体边界扫描（任何档位与授权均不可绕过）
@@ -850,6 +1133,8 @@ if (isMain) {
         projectId: flags['project-id'] || '',
         tier: flags.tier || 'express',
         engine: flags.engine || 'hyperframes',
+        contentKind: flags['content-kind'] || '',
+        productBrief: flags['product-brief'] || '',
         structureId: flags.structure || flags.style || '',
         skinId: flags.skin || '',
         platformName: flags.platform || 'douyin',
@@ -879,6 +1164,9 @@ if (isMain) {
         dir: flags.dir,
         to: flags.to,
         evidence: flags.evidence || '',
+        catalogPath: flags.catalog || '',
+        shotIndexPath: flags['shot-index'] || '',
+        productBriefPath: flags['product-brief'] || '',
         humanApproved: parseBoolFlag(flags['human-approved']),
         reviewer: flags.reviewer || '',
         note: flags.note || '',

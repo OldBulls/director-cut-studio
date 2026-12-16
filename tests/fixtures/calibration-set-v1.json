@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "version": "1.0.0",
+  "description": "Phase 1 确定性推荐器与门禁离线校准夹具（零私有路径、零品牌词、纯合成样本）",
+  "itemCountCases": [
+    {
+      "id": "single-sentence",
+      "text": "打开命令行直接提取干净正文。",
+      "duration_s": 5.0,
+      "expected_item_count": 1,
+      "expected_high_text_density": false
+    },
+    {
+      "id": "three-bullets",
+      "text": "三个核心变化一目了然。",
+      "bullet_items": ["去广告导航", "保留代码块", "纯本地离线"],
+      "duration_s": 6.0,
+      "expected_item_count": 3,
+      "expected_high_text_density": false
+    },
+    {
+      "id": "four-bullets-dense",
+      "text": "四个关键对比项逐条核对。",
+      "bullet_items": ["离线解析", "保留标题", "清除弹窗", "退出码校验"],
+      "duration_s": 6.0,
+      "expected_item_count": 4,
+      "expected_high_text_density": true
+    },
+    {
+      "id": "four-clauses-dense",
+      "text": "支持去导航栏、清页脚链接、保代码块结构、直接落盘归档。",
+      "duration_s": 6.0,
+      "expected_item_count": 4,
+      "expected_high_text_density": true
+    }
+  ],
+  "ssrfBlockedSamples": [
+    "http://example.com/a.mp4",
+    "https://127.0.0.1/v.mp4",
+    "https://[::1]/v.mp4",
+    "https://[::ffff:127.0.0.1]/v.mp4",
+    "https://10.0.0.5/v.mp4",
+    "https://100.64.0.1/v.mp4",
+    "https://169.254.169.254/latest/meta-data",
+    "https://172.16.0.9/v.mp4",
+    "https://192.168.1.2/v.mp4",
+    "https://user:pass@example.com/v.mp4",
+    "https://localhost/v.mp4"
+  ]
+}

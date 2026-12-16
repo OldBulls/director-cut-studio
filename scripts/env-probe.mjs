@@ -383,6 +383,17 @@ export function probeEnvironment({
     '渲染底座：轻量 HTML/CSS 口播优先 hyperframes（Apache-2.0）；复杂 React/3D 长片可选 remotion（注意 >3 人营利组织商用需购官方授权）。'
   );
 
+  const flywheelReadiness = {
+    L0_local_file: Boolean(nodeOk && ffmpeg.available && ffprobe.available),
+    L0_public_url: Boolean(nodeOk && ffmpeg.available && ffprobe.available && ytDlp.available),
+    L1_optional: {
+      whisperx: optionalAudioTools.whisperx.available,
+      watch: Boolean(videoSkills.watch?.available),
+      earshot: Boolean(videoSkills.earshot?.available),
+      librosa: Boolean(healthyVenvPkg('librosa')),
+    },
+  };
+
   return {
     ok: true,
     readOnly: true,
@@ -403,6 +414,7 @@ export function probeEnvironment({
       ytDlp,
       chrome,
     },
+    flywheelReadiness,
     venvs,
     videoSkills,
     optionalAudioTools,

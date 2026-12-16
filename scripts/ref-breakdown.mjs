@@ -26,6 +26,22 @@ import {
 } from './lib/fs-safe.mjs';
 
 const VALID_ORIGIN_TYPES = new Set(['url', 'local_file']);
+export const CRAFT_ANATOMY_DIMENSIONS = Object.freeze([
+  'D01_hook_mechanism',
+  'D02_narrative_arc',
+  'D03_ab_roll_ratio',
+  'D04_cut_cadence',
+  'D05_focal_hierarchy',
+  'D06_camera_and_zoom_language',
+  'D07_spatial_handoff',
+  'D08_text_layering_and_readability',
+  'D09_safe_zone_discipline',
+  'D10_color_and_contrast_system',
+  'D11_audio_loudness_and_pauses',
+  'D12_sfx_and_bgm_restraint',
+  'D13_proof_credibility_pattern',
+  'D14_adaptation_transfer_notes',
+]);
 const PLACEHOLDER_ANCHOR_RE = /^(?:待填|待填写|待补|待补充|无|空|todo|tbd|n\/a|none)$/i;
 const COPYCAT_PATTERNS = [
   /原样复刻|直接照抄|照搬原片|完全照搬|无改造|不做改动|直接复用原片|一模一样/,
@@ -232,12 +248,35 @@ export function validateBreakdownData(doc) {
     }
   }
 
+  // 3.5 可选 14 维编排审美解剖（CraftAnatomy v1）校验
+  let craftAnatomyValidated = false;
+  if (doc.craft_anatomy !== undefined) {
+    const ca = doc.craft_anatomy;
+    if (!ca || typeof ca !== 'object' || Array.isArray(ca)) {
+      errors.push({ code: 'INVALID_CRAFT_ANATOMY', message: 'craft_anatomy 必须是 JSON 对象' });
+    } else {
+      if (String(ca.version || '') !== '1.0') {
+        errors.push({ code: 'INVALID_CRAFT_ANATOMY_VERSION', message: `craft_anatomy.version 必须为 "1.0"（当前：${ca.version}）` });
+      }
+      for (const dim of CRAFT_ANATOMY_DIMENSIONS) {
+        const minLen = dim === 'D14_adaptation_transfer_notes' ? 6 : 4;
+        if (nonEmptyLen(ca[dim]) < minLen) {
+          errors.push({
+            code: 'CRAFT_ANATOMY_MISSING_DIMENSION',
+            message: `craft_anatomy 缺少或过短维度 ${dim}（至少 ${minLen} 个有效字符）`,
+          });
+        }
+      }
+      craftAnatomyValidated = true;
+    }
+  }
+
   // 4. 隐私与凭据边界扫描（拦截私人绝对路径或泄露的密钥）
   const boundaryFindings = scanTextForBoundaryLeaks(JSON.stringify(doc), 'breakdown.json', buildBoundaryDetectors());
   for (const hit of boundaryFindings) {
     errors.push({
       code: 'BOUNDARY_LEAK_DETECTED',
-      message: `拆解文件命中隐私/安全边界规则（${hit.rule}）：${hit.description}`,
+      message: `拆解文件命中隐私/安全边界规则（${hit.rule}）：${hit.detail || hit.description || ''}`,
     });
   }
 
@@ -250,6 +289,7 @@ export function validateBreakdownData(doc) {
       segmentCount: segments.length,
       coveredDurationSec: Math.round(coveredDuration * 1000) / 1000,
       mediaReused: Boolean(rights?.media_reused),
+      craftAnatomyValidated,
     },
   };
 }

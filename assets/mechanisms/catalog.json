@@ -320,7 +320,7 @@
           "type": "string",
           "required": true,
           "maxChars": 54,
-          "example": "node scripts/component-gate.mjs check --stage plan"
+          "example": "node scripts/project-ctl.mjs advance --to plan --json"
         },
         "outputLines": {
           "type": "array<string>",

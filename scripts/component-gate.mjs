@@ -1,18 +1,16 @@
 #!/usr/bin/env node
 /**
- * director-cut-studio: 分镜组件选型、许可白名单、整期去重与关键帧门禁（零依赖、跨平台）
- *
- * 强制门禁：
- * 1) 口播段落 100% 覆盖（若声明 audio_master.script_segments）；
- * 2) 每段必须显式声明 6 类合法 visual_route 之一（留空或未定义值报错退出 1）；可见对象与动作明确，默认拦截无授权的「纯大字页/大字报」退化；
- * 3) visual_route 为 parametric-code 的段落必须提供 >=3 个不重复候选、恰好 1 个 selected 且每条给出具体理由；其余 5 类非参数化路由豁免候选数量；
- * 4) 许可证商用白名单硬闸门（阻断 PolyForm-NC / CC-BY-NC / GPL / Modified-Apache / UNKNOWN / not-established）；
- * 5) 兼容 assets/mechanisms/catalog.json（id / group / mode / audio / inputs / license / provenance）；
- * 6) 整期机制连用上限与占比上限防机械重复；
- * 7) --stage keyframes 阶段强制校验关键帧文件存在、无目录穿越、PNG/JPEG/WEBP 魔数头合法且 SHA-256 一致。
+ * director-cut-studio: 分镜组件选型、许可白名单、官方哈希验真、A/B-Roll 证据对账与关键帧门禁（零依赖、跨平台）
  *
  * 用法：
- *   node scripts/component-gate.mjs check --manifest <storyboard-manifest.json> [--stage plan|keyframes] [--catalog <catalog.json>] [--json]
+ *   node scripts/component-gate.mjs check \
+ *     --manifest <storyboard-manifest.json> \
+ *     --catalog <official-catalog.json> \
+ *     [--shot-index <official-shot-cards-index.json>] \
+ *     [--mode product-ab-roll|legacy-knowledge] \
+ *     [--product-brief <product-brief.json>] \
+ *     [--project-dir <director-project-dir>] \
+ *     [--stage plan|keyframes] [--json]
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -31,8 +29,18 @@ import {
   readJsonFile,
   sha256File,
 } from './lib/fs-safe.mjs';
+import {
+  OFFICIAL_HASHES_PATH,
+  VALID_HOST_MODES,
+  VALID_NARRATIVE_BEATS,
+  VALID_ROLL_ROLES,
+  validateProductBriefSchema,
+  verifyTrustedCatalog,
+  verifyTrustedShotIndex,
+} from './lib/official-assets.mjs';
 
 const VALID_STAGES = new Set(['plan', 'keyframes']);
+export const VALID_MODES = new Set(['product-ab-roll', 'legacy-knowledge']);
 export const VALID_VISUAL_ROUTES = new Set([
   'parametric-code',
   'real_capture',
@@ -48,38 +56,129 @@ export const EXEMPT_CANDIDATE_ROUTES = new Set([
   'real_footage',
   'optional_gen_media',
 ]);
+const VALID_PROOF_TYPES = new Set([
+  'real_capture',
+  'before_after_screenshot',
+  'official_spec',
+  'benchmark_chart',
+  'formula_estimate',
+]);
+const ALLOWED_CLI_FLAGS = new Set([
+  'manifest',
+  'catalog',
+  'shot-index',
+  'mode',
+  'product-brief',
+  'project-dir',
+  'stage',
+  'json',
+  'help',
+  'h',
+]);
+
 const BARE_TEXT_FALLBACK_RE = /^(?:纯大字页|大字报|白底黑字|纯文字页|通用模板|大字卡)$/i;
 const FILLER_REASON_RE = /^(?:好看|合适|默认|推荐|随便|不错|可以|不需要|不合适|略|无|ok|good|nice|default|n\/a)$/i;
+const IMAGE_EXT_RE = /\.(?:png|jpe?g|webp)$/i;
 
 function nonEmptyLen(s) {
   return String(s || '').replace(/\s+/g, '').length;
 }
 
+function normalizeWs(s) {
+  return String(s || '').replace(/\s+/g, ' ').trim();
+}
+
+function normalizeCompareText(s) {
+  return String(s || '')
+    .toLowerCase()
+    .replace(/[\s\p{P}\p{S}]+/gu, '');
+}
+
+function isNearDuplicateText(a, b) {
+  const na = normalizeCompareText(a);
+  const nb = normalizeCompareText(b);
+  if (na.length < 4 || nb.length < 4) return false;
+  if (na === nb) return true;
+  const shorter = na.length <= nb.length ? na : nb;
+  const longer = na.length <= nb.length ? nb : na;
+  if (longer.includes(shorter) && shorter.length / longer.length >= 0.8) return true;
+  return false;
+}
+
+/**
+ * 判断分镜对象是否包含任意产品/A-B-Roll 专属特征字段（供 component-gate 与 project-ctl 共用）
+ * 注意：仅检查产品专属信号（product-value-ab-roll / product_brief_path / roll_role / narrative_beat / claim_ref / proof_binding / trigger_word / pip_state），
+ * 不把通用视频属性 host_mode 单独当作产品特征，避免误伤未来携带 host_mode 的纯知识分镜。
+ */
+export function hasProductManifestFeatures(manifest) {
+  if (!manifest || typeof manifest !== 'object') return false;
+  if (String(manifest.structure_id || '').trim() === 'product-value-ab-roll') return true;
+  if (manifest.product_brief_path !== undefined && String(manifest.product_brief_path || '').trim() !== '') return true;
+  const segs = Array.isArray(manifest.segments) ? manifest.segments : [];
+  for (const s of segs) {
+    if (!s || typeof s !== 'object') continue;
+    if (
+      s.roll_role !== undefined ||
+      s.narrative_beat !== undefined ||
+      s.claim_ref !== undefined ||
+      s.proof_binding !== undefined ||
+      s.trigger_word !== undefined ||
+      s.pip_state !== undefined
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * 纯函数：独立校验单条目录项自身商业许可与第三方媒体边界（零 Symbol 后门）
+ */
+export function validateCatalogEntryCompliance(catItem, segmentId = null, { allowCommercialOnly = true } = {}) {
+  const errors = [];
+  const cid = String(catItem?.id || catItem?.canonicalId || 'unknown').trim();
+  const catLic = evaluateLicense(catItem?.license, { allowCommercialOnly });
+  if (!catLic.ok) {
+    errors.push({
+      code: 'CATALOG_LICENSE_BLOCKED',
+      segmentId,
+      message: `${segmentId ? `${segmentId} ` : ''}目录项 ${cid} 许可证不合规：${catLic.reason}`,
+    });
+  }
+  if (catItem?.provenance?.containsThirdPartyMedia === true) {
+    errors.push({
+      code: 'CATALOG_THIRD_PARTY_MEDIA_BLOCKED',
+      segmentId,
+      message: `${segmentId ? `${segmentId} ` : ''}目录项 ${cid} 标记含第三方媒体（containsThirdPartyMedia=true），禁止直接商用复用`,
+    });
+  }
+  return { ok: errors.length === 0, errors };
+}
+
 /**
  * 兼容多种 catalog.json 外层结构（数组 / mechanisms / items / components）
  */
-export function loadMechanismCatalog(catalogPath, fsMod = fs) {
-  const raw = readJsonFile(catalogPath, fsMod);
+export function loadMechanismCatalogFromData(raw, label = 'catalog.json') {
   let list = [];
   if (Array.isArray(raw)) list = raw;
   else if (Array.isArray(raw?.mechanisms)) list = raw.mechanisms;
   else if (Array.isArray(raw?.items)) list = raw.items;
   else if (Array.isArray(raw?.components)) list = raw.components;
   else {
-    const err = new Error(`机制目录格式无效（需为数组或含 mechanisms/items/components 数组）：${catalogPath}`);
+    const err = new Error(`机制目录格式无效（需为数组或含 mechanisms/items/components 数组）：${label}`);
     err.code = 'INVALID_CATALOG';
     throw err;
   }
 
   const byId = new Map();
   const catalogIssues = [];
-  for (let i = 0; i < list.length; i++) {
+  for (let i = 0; i < list.length; i += 1) {
     const item = list[i];
-    if (!item || typeof item !== 'object' || !String(item.id || '').trim()) {
+    const id = String(item?.id || '').trim();
+    if (!item || typeof item !== 'object' || !id) {
       catalogIssues.push(`catalog[${i}] 缺少有效 id`);
       continue;
     }
-    const id = String(item.id).trim();
     if (byId.has(id)) {
       catalogIssues.push(`catalog 存在重复机制 id：${id}`);
       continue;
@@ -87,6 +186,31 @@ export function loadMechanismCatalog(catalogPath, fsMod = fs) {
     byId.set(id, item);
   }
   return { byId, count: byId.size, catalogIssues };
+}
+
+export function loadMechanismCatalog(catalogPath, fsMod = fs) {
+  const raw = readJsonFile(catalogPath, fsMod);
+  return loadMechanismCatalogFromData(raw, catalogPath);
+}
+
+function loadShotIndexFromData(raw, label = 'shot-cards-index.json') {
+  const list = Array.isArray(raw?.items) ? raw.items : [];
+  const byId = new Map();
+  const issues = [];
+  for (let i = 0; i < list.length; i += 1) {
+    const item = list[i];
+    const cid = String(item?.canonicalId || '').trim();
+    if (!item || typeof item !== 'object' || !cid) {
+      issues.push(`${label}[${i}] 缺少有效 canonicalId`);
+      continue;
+    }
+    if (byId.has(cid)) {
+      issues.push(`${label} 存在重复 canonicalId：${cid}`);
+      continue;
+    }
+    byId.set(cid, item);
+  }
+  return { byId, count: byId.size, issues };
 }
 
 function hasExplicitOriginalAuth(seg) {
@@ -101,13 +225,125 @@ function hasExplicitOriginalAuth(seg) {
   );
 }
 
+function verifyDiskAssetFile(relPath, declaredSha, baseDir, { requireImageMagic = false, fsMod = fs, platform = process.platform } = {}) {
+  const cleanRel = String(relPath || '').trim();
+  const cleanSha = String(declaredSha || '').trim();
+  if (!cleanRel || !SHA256_RE.test(cleanSha)) {
+    return { ok: false, code: 'PROOF_BINDING_INCOMPLETE', detail: `缺少有效素材路径或 64 位 sha256（path="${cleanRel}"）` };
+  }
+  const abs = path.isAbsolute(cleanRel) ? path.resolve(cleanRel) : path.resolve(baseDir, cleanRel);
+  const symCheck = findSymlinkOrJunctionInside(abs, baseDir, { platform, fsMod });
+  if (!isInsideDir(abs, baseDir, { platform, fsMod }) || !symCheck.ok) {
+    return { ok: false, code: 'PROOF_BINDING_INCOMPLETE', detail: `证据路径越界或经过目录内符号链接：${cleanRel}` };
+  }
+  if (!fsMod.existsSync(abs) || !fsMod.statSync(abs).isFile()) {
+    return { ok: false, code: 'PROOF_BINDING_INCOMPLETE', detail: `证据素材文件不存在：${cleanRel}` };
+  }
+  if (requireImageMagic || IMAGE_EXT_RE.test(abs)) {
+    const img = inspectMagicImage(abs, fsMod);
+    if (!img.ok) {
+      return { ok: false, code: 'PROOF_BINDING_INCOMPLETE', detail: `证据图片魔数非法（${cleanRel}）：${img.error}` };
+    }
+  }
+  const actualSha = sha256File(abs, fsMod);
+  if (actualSha.toLowerCase() !== cleanSha.toLowerCase()) {
+    return {
+      ok: false,
+      code: 'PROOF_ASSET_HASH_MISMATCH',
+      detail: `证据文件哈希不匹配（${cleanRel}：声明 ${cleanSha.slice(0, 12)}…，实盘 ${actualSha.slice(0, 12)}…）`,
+    };
+  }
+  return { ok: true, absPath: abs, sha256: actualSha };
+}
+
+function validateProofBindingOnDisk(proof, sid, baseDir, { fsMod = fs, platform = process.platform } = {}) {
+  const errs = [];
+  if (!proof || typeof proof !== 'object' || Array.isArray(proof)) {
+    errs.push({ code: 'PROOF_BINDING_INCOMPLETE', segmentId: sid, message: `${sid} 缺少 proof_binding 对象` });
+    return errs;
+  }
+  const ptype = String(proof.proof_type || '').trim();
+  if (!VALID_PROOF_TYPES.has(ptype)) {
+    errs.push({
+      code: 'PROOF_BINDING_INCOMPLETE',
+      segmentId: sid,
+      message: `${sid} proof_binding.proof_type 非法（${JSON.stringify(proof.proof_type ?? null)}）`,
+    });
+    return errs;
+  }
+
+  if (ptype === 'before_after_screenshot') {
+    const hasPair = Boolean(proof.before_asset_rel_path || proof.after_asset_rel_path || proof.before_sha256 || proof.after_sha256);
+    if (hasPair) {
+      const bRes = verifyDiskAssetFile(proof.before_asset_rel_path, proof.before_sha256, baseDir, { requireImageMagic: true, fsMod, platform });
+      if (!bRes.ok) errs.push({ code: bRes.code, segmentId: sid, message: `${sid} before 图校验失败：${bRes.detail}` });
+      const aRes = verifyDiskAssetFile(proof.after_asset_rel_path, proof.after_sha256, baseDir, { requireImageMagic: true, fsMod, platform });
+      if (!aRes.ok) errs.push({ code: aRes.code, segmentId: sid, message: `${sid} after 图校验失败：${aRes.detail}` });
+    } else {
+      const sRes = verifyDiskAssetFile(proof.asset_rel_path, proof.sha256, baseDir, { requireImageMagic: true, fsMod, platform });
+      if (!sRes.ok) errs.push({ code: sRes.code, segmentId: sid, message: `${sid} 对比截图校验失败：${sRes.detail}` });
+    }
+    return errs;
+  }
+
+  if (ptype === 'real_capture' || ptype === 'benchmark_chart') {
+    const reqImg = proof.media_type === 'image' || IMAGE_EXT_RE.test(String(proof.asset_rel_path || ''));
+    const res = verifyDiskAssetFile(proof.asset_rel_path, proof.sha256, baseDir, { requireImageMagic: reqImg, fsMod, platform });
+    if (!res.ok) errs.push({ code: res.code, segmentId: sid, message: `${sid} ${ptype} 证据校验失败：${res.detail}` });
+    return errs;
+  }
+
+  if (ptype === 'official_spec') {
+    if (nonEmptyLen(proof.source_ref) < 4 || nonEmptyLen(proof.quote_excerpt) < 6) {
+      errs.push({
+        code: 'PROOF_BINDING_INCOMPLETE',
+        segmentId: sid,
+        message: `${sid} official_spec 证据必须填写非空 source_ref（>=4字）与 quote_excerpt（>=6字）`,
+      });
+    }
+    if (proof.asset_rel_path) {
+      const res = verifyDiskAssetFile(proof.asset_rel_path, proof.sha256, baseDir, { requireImageMagic: false, fsMod, platform });
+      if (!res.ok) errs.push({ code: res.code, segmentId: sid, message: `${sid} official_spec 附件校验失败：${res.detail}` });
+    }
+    return errs;
+  }
+
+  if (ptype === 'formula_estimate') {
+    const hasFormula = nonEmptyLen(proof.formula_note) >= 6;
+    const hasSource = nonEmptyLen(proof.methodology_or_source) >= 6 || nonEmptyLen(proof.source_ref) >= 4 || nonEmptyLen(proof.observable_outcome) >= 4;
+    if (!hasFormula || !hasSource) {
+      errs.push({
+        code: 'PROOF_BINDING_INCOMPLETE',
+        segmentId: sid,
+        message: `${sid} formula_estimate 证据必须填写非空 formula_note 与口径说明`,
+      });
+    }
+    return errs;
+  }
+
+  return errs;
+}
+
+function validateProductBrief(brief, errors) {
+  const res = validateProductBriefSchema(brief);
+  errors.push(...res.errors);
+  return { claimIds: res.claimIds, claimProofMap: res.claimProofMap };
+}
+
 export function runComponentGate({
   manifestPath,
+  manifestObj = null,
   stage = 'plan',
+  mode = 'product-ab-roll',
   catalogPath = '',
+  shotIndexPath = '',
+  productBriefPath = '',
+  projectDir = '',
+  hashesPath = OFFICIAL_HASHES_PATH,
   fsMod = fs,
   platform = process.platform,
 } = {}) {
+  // === 步骤 1：参数与枚举校验（非法立即退 2）===
   if (!manifestPath) {
     const err = new Error('check 需要提供 --manifest <storyboard-manifest.json>');
     err.code = 'BAD_INPUT';
@@ -118,21 +354,92 @@ export function runComponentGate({
     err.code = 'BAD_INPUT';
     throw err;
   }
+  if (!VALID_MODES.has(mode)) {
+    const err = new Error(`无效 --mode "${mode}"，仅允许：product-ab-roll / legacy-knowledge`);
+    err.code = 'BAD_INPUT';
+    throw err;
+  }
+
+  // === 步骤 2：--catalog 必填与 Canonical JSON SHA-256 白名单校验（失败立即退 1）===
+  if (!catalogPath || !String(catalogPath).trim()) {
+    return {
+      ok: false,
+      exitCode: EXIT_GATE_FAIL,
+      action: 'check',
+      stage,
+      mode,
+      technical_passed: false,
+      errors: [
+        {
+          code: 'CATALOG_REQUIRED',
+          segmentId: null,
+          message: 'Phase 1 强制要求显式传入 --catalog <official-catalog.json>（受官方 Canonical JSON SHA-256 白名单校验）',
+        },
+      ],
+      warnings: [],
+    };
+  }
+
+  const catTrust = verifyTrustedCatalog(catalogPath, { hashesPath, fsMod });
+  if (!catTrust.ok) {
+    return {
+      ok: false,
+      exitCode: EXIT_GATE_FAIL,
+      action: 'check',
+      stage,
+      mode,
+      technical_passed: false,
+      errors: [
+        {
+          code: 'UNTRUSTED_CATALOG_DIGEST',
+          segmentId: null,
+          message: catTrust.error,
+        },
+      ],
+      warnings: [],
+    };
+  }
+
+  let shotTrust = null;
+  let shotIndex = null;
+  if (shotIndexPath && String(shotIndexPath).trim()) {
+    shotTrust = verifyTrustedShotIndex(shotIndexPath, { hashesPath, fsMod });
+    if (!shotTrust.ok) {
+      return {
+        ok: false,
+        exitCode: EXIT_GATE_FAIL,
+        action: 'check',
+        stage,
+        mode,
+        technical_passed: false,
+        errors: [
+          {
+            code: 'UNTRUSTED_SHOT_INDEX_DIGEST',
+            segmentId: null,
+            message: shotTrust.error,
+          },
+        ],
+        warnings: [],
+      };
+    }
+    shotIndex = loadShotIndexFromData(shotTrust.data, shotTrust.absPath);
+  }
 
   const absManifest = path.resolve(manifestPath);
   const manifestDir = path.dirname(absManifest);
-  const manifest = readJsonFile(absManifest, fsMod);
-
-  let catalog = null;
-  if (catalogPath) {
-    catalog = loadMechanismCatalog(path.resolve(catalogPath), fsMod);
-  }
+  const manifest = manifestObj !== null ? manifestObj : readJsonFile(absManifest, fsMod);
+  const catalog = loadMechanismCatalogFromData(catTrust.data, catTrust.absPath);
 
   const errors = [];
   const warnings = [];
-  if (catalog && catalog.catalogIssues.length > 0) {
+  if (catalog.catalogIssues.length > 0) {
     for (const msg of catalog.catalogIssues) {
       errors.push({ code: 'CATALOG_INVALID', segmentId: null, message: msg });
+    }
+  }
+  if (shotIndex && shotIndex.issues.length > 0) {
+    for (const msg of shotIndex.issues) {
+      errors.push({ code: 'SHOT_INDEX_INVALID', segmentId: null, message: msg });
     }
   }
 
@@ -140,31 +447,270 @@ export function runComponentGate({
     return {
       ok: false,
       exitCode: EXIT_GATE_FAIL,
+      action: 'check',
       stage,
+      mode,
+      technical_passed: false,
       errors: [{ code: 'INVALID_MANIFEST', segmentId: null, message: '分镜清单顶层必须是 JSON 对象' }],
       warnings: [],
     };
   }
 
-  const constraints = manifest.constraints && typeof manifest.constraints === 'object' ? manifest.constraints : {};
-  const allowCommercialOnly = constraints.allow_commercial_only !== false;
-  const maxConsecutive = Number.isInteger(constraints.max_consecutive_same_mechanism) && constraints.max_consecutive_same_mechanism >= 1
-    ? constraints.max_consecutive_same_mechanism
-    : 2;
-  const maxShare = typeof constraints.max_mechanism_share === 'number' && constraints.max_mechanism_share > 0 && constraints.max_mechanism_share <= 1
-    ? constraints.max_mechanism_share
-    : 0.45;
+  // === 步骤 3：目录 allowedModes 角色匹配校验（推入 errors[]）===
+  const allowedModes = Array.isArray(catTrust.entry?.allowedModes) ? catTrust.entry.allowedModes : [];
+  if (!allowedModes.includes(mode)) {
+    errors.push({
+      code: 'CATALOG_ROLE_MISMATCH_FOR_PRODUCT_MODE',
+      segmentId: null,
+      message: `官方目录 ${catTrust.entry.id}（allowedModes=${JSON.stringify(allowedModes)}）不允许用于 --mode ${mode}`,
+    });
+  }
+  if (shotTrust) {
+    const idxModes = Array.isArray(shotTrust.entry?.allowedModes) ? shotTrust.entry.allowedModes : [];
+    if (!idxModes.includes(mode)) {
+      errors.push({
+        code: 'CATALOG_ROLE_MISMATCH_FOR_PRODUCT_MODE',
+        segmentId: null,
+        message: `镜头卡索引 ${shotTrust.entry.id} 不允许用于 --mode ${mode}`,
+      });
+    }
+  }
+
+  // === 步骤 4：legacy-knowledge 四重防伪装反查（推入 errors[]）===
+  if (mode === 'legacy-knowledge') {
+    if (productBriefPath && String(productBriefPath).trim()) {
+      errors.push({
+        code: 'LEGACY_MODE_CONFLICTS_WITH_PRODUCT_BRIEF',
+        segmentId: null,
+        message: 'legacy-knowledge 模式禁止同时传入 --product-brief，请改用默认 product-ab-roll 模式',
+      });
+    }
+    if (hasProductManifestFeatures(manifest)) {
+      errors.push({
+        code: 'LEGACY_MODE_FORBIDDEN_FOR_PRODUCT_MANIFEST',
+        segmentId: null,
+        message: '检测到分镜包含产品/A-B-Roll 字段（host_mode / roll_role / narrative_beat / claim_ref / proof_binding / product-value-ab-roll），禁止伪装走 legacy-knowledge 模式',
+      });
+    }
+    const inspectDir = projectDir ? path.resolve(projectDir) : manifestDir;
+    const pbCandidate = path.join(inspectDir, 'product-brief.json');
+    let dirHasProduct = fsMod.existsSync(pbCandidate);
+    const projRecPath = path.join(inspectDir, 'director-project.json');
+    if (!dirHasProduct && fsMod.existsSync(projRecPath)) {
+      try {
+        const rec = readJsonFile(projRecPath, fsMod);
+        if (
+          rec?.content_kind === 'product' ||
+          Boolean(String(rec?.productBriefPath || '').trim()) ||
+          rec?.style?.structureId === 'product-value-ab-roll'
+        ) {
+          dirHasProduct = true;
+        }
+      } catch { /* ignore unreadable project record */ }
+    }
+    if (dirHasProduct) {
+      errors.push({
+        code: 'LEGACY_MODE_FORBIDDEN_FOR_PRODUCT_PROJECT',
+        segmentId: null,
+        message: `项目目录（${inspectDir}）包含 product-brief.json 或产品项目标记，禁止走 legacy-knowledge 模式`,
+      });
+    }
+  }
 
   const segments = Array.isArray(manifest.segments) ? manifest.segments : [];
+  const scriptSegments = Array.isArray(manifest.audio_master?.script_segments)
+    ? manifest.audio_master.script_segments
+    : [];
+  const scriptById = new Map();
+  for (const sc of scriptSegments) {
+    const id = String(sc?.id || '').trim();
+    if (id) scriptById.set(id, sc);
+  }
+
+  // === 步骤 5：product-ab-roll 专属简报、枚举、台词与全类型磁盘证据强对账（推入 errors[]）===
+  if (mode === 'product-ab-roll') {
+    let claimIds = new Set();
+    let claimProofMap = new Map();
+    let productBriefLoaded = false;
+    let proofBaseDir = projectDir ? path.resolve(projectDir) : manifestDir;
+
+    // 5.1 --product-brief 必填且过完整 Schema 与量化口径核验
+    if (!productBriefPath || !String(productBriefPath).trim() || !fsMod.existsSync(path.resolve(productBriefPath))) {
+      errors.push({
+        code: 'PRODUCT_BRIEF_REQUIRED_FOR_AB_ROLL',
+        segmentId: null,
+        message: 'product-ab-roll 模式必须提供存在的 --product-brief <product-brief.json>',
+      });
+    } else {
+      const absBrief = path.resolve(productBriefPath);
+      if (!projectDir) proofBaseDir = path.dirname(absBrief);
+      try {
+        const briefDoc = readJsonFile(absBrief, fsMod);
+        productBriefLoaded = true;
+        const pbRes = validateProductBrief(briefDoc, errors);
+        claimIds = pbRes.claimIds;
+        claimProofMap = pbRes.claimProofMap;
+      } catch (err) {
+        errors.push({
+          code: 'PRODUCT_BRIEF_REQUIRED_FOR_AB_ROLL',
+          segmentId: null,
+          message: `无法解析 --product-brief：${err.message}`,
+        });
+      }
+    }
+
+    // 5.2 顶层 host_mode 与非空 audio_master.script_segments[]
+    if (!VALID_HOST_MODES.includes(manifest.host_mode)) {
+      errors.push({
+        code: 'INVALID_HOST_MODE',
+        segmentId: null,
+        message: `product-ab-roll 模式顶层 host_mode 非法（当前：${JSON.stringify(manifest.host_mode ?? null)}），仅允许：${VALID_HOST_MODES.join(' / ')}`,
+      });
+    }
+    if (scriptSegments.length === 0) {
+      errors.push({
+        code: 'SCRIPT_SEGMENTS_REQUIRED_FOR_AB_ROLL',
+        segmentId: null,
+        message: 'product-ab-roll 模式必须提供非空 audio_master.script_segments[]',
+      });
+    }
+
+    // 5.3 & 5.4 & 5.5 逐段台词绑定、角色/节拍枚举、B-roll 全类型磁盘证据、三层复读与连播回切
+    let brollRunCount = 0;
+    let brollRunSec = 0;
+
+    for (let i = 0; i < segments.length; i += 1) {
+      const seg = segments[i];
+      const sid = String(seg?.id || `segments[${i}]`).trim();
+      if (!seg || typeof seg !== 'object') continue;
+
+      const boundIds = [];
+      if (typeof seg.script_segment_id === 'string' && seg.script_segment_id.trim()) {
+        boundIds.push(seg.script_segment_id.trim());
+      }
+      if (Array.isArray(seg.script_segment_ids)) {
+        for (const x of seg.script_segment_ids) {
+          if (String(x || '').trim()) boundIds.push(String(x).trim());
+        }
+      }
+      const boundTexts = [];
+      let bindingOk = boundIds.length > 0;
+      if (scriptSegments.length > 0) {
+        for (const bid of boundIds) {
+          if (!scriptById.has(bid)) {
+            bindingOk = false;
+          } else {
+            boundTexts.push(String(scriptById.get(bid).text || ''));
+          }
+        }
+      }
+      if (!bindingOk) {
+        errors.push({
+          code: 'SEGMENT_SCRIPT_BINDING_MISSING',
+          segmentId: sid,
+          message: `${sid} 缺少有效 script_segment_id(s) 或未命中 audio_master.script_segments[]`,
+        });
+      }
+
+      if (!VALID_ROLL_ROLES.includes(seg.roll_role)) {
+        errors.push({
+          code: 'INVALID_ROLL_ROLE',
+          segmentId: sid,
+          message: `${sid} roll_role 非法（当前：${JSON.stringify(seg.roll_role ?? null)}），仅允许：${VALID_ROLL_ROLES.join(' / ')}`,
+        });
+      }
+      if (!VALID_NARRATIVE_BEATS.includes(seg.narrative_beat)) {
+        errors.push({
+          code: 'INVALID_NARRATIVE_BEAT',
+          segmentId: sid,
+          message: `${sid} narrative_beat 非法（当前：${JSON.stringify(seg.narrative_beat ?? null)}），仅允许：${VALID_NARRATIVE_BEATS.join(' / ')}`,
+        });
+      }
+
+      if (seg.roll_role === 'b_roll_proof') {
+        const claimRef = String(seg.claim_ref || '').trim();
+        const hasProofBinding = Boolean(seg.proof_binding && typeof seg.proof_binding === 'object' && !Array.isArray(seg.proof_binding));
+        if (!claimRef || !hasProofBinding) {
+          errors.push({
+            code: 'DECORATIVE_BROLL_BLOCKED',
+            segmentId: sid,
+            message: `${sid} 为 b_roll_proof 但缺少 claim_ref 或 proof_binding，严禁无证据装饰性 B-roll`,
+          });
+        } else {
+          if (productBriefLoaded && (!claimIds.has(claimRef) || !claimProofMap.has(claimRef))) {
+            errors.push({
+              code: 'CLAIM_REF_NOT_FOUND_IN_BRIEF',
+              segmentId: sid,
+              message: `${sid} 的 claim_ref "${claimRef}" 未在 product-brief.json 中声明有效证据（简报已声明有效 claim：${[...claimIds].join('、') || '无'}）`,
+            });
+          }
+          const triggerWord = String(seg.trigger_word || '').trim();
+          const joinedScript = boundTexts.join(' ');
+          if (nonEmptyLen(triggerWord) < 2 || (joinedScript && !joinedScript.includes(triggerWord))) {
+            errors.push({
+              code: 'BROLL_TRIGGER_WORD_INVALID',
+              segmentId: sid,
+              message: `${sid} 的 trigger_word（"${triggerWord}"）须 >= 2 字符且为所绑台词的精确子串`,
+            });
+          }
+          const proofErrs = validateProofBindingOnDisk(seg.proof_binding, sid, proofBaseDir, { fsMod, platform });
+          errors.push(...proofErrs);
+        }
+
+        brollRunCount += 1;
+        const dur = Number(seg.end_s) - Number(seg.start_s);
+        if (Number.isFinite(dur) && dur > 0) brollRunSec += dur;
+        if (brollRunCount > 3 || brollRunSec > 18.0 + 1e-6) {
+          errors.push({
+            code: 'BROLL_MONOLOGUE_DRIFT',
+            segmentId: sid,
+            message: `${sid} 连续 b_roll_proof 达到 ${brollRunCount} 段 / ${brollRunSec.toFixed(1)}s，超过上限（3 段 / 18.0s），必须回切主讲/锚点换气`,
+          });
+        }
+      } else {
+        brollRunCount = 0;
+        brollRunSec = 0;
+      }
+
+      // 5.5 三层文字零复读检查（标题层 / 前景层 / 字幕层）
+      const lTitle = String(seg.headline ?? seg.title_text ?? seg.text_layers?.title ?? seg.text_layers?.headline ?? '').trim();
+      const lFore = String(seg.foreground_text ?? seg.on_screen_text ?? seg.text_layers?.foreground ?? seg.text_layers?.body ?? '').trim();
+      const explicitSub = String(seg.subtitle_text ?? seg.subtitle ?? seg.text_layers?.subtitle ?? '').trim();
+      const lSub = explicitSub || boundTexts.join(' ').trim();
+
+      const dupTitleFore = Boolean(lTitle && lFore && isNearDuplicateText(lTitle, lFore));
+      const dupTitleSub = Boolean(lTitle && explicitSub && isNearDuplicateText(lTitle, explicitSub));
+      const dupForeSub = Boolean(lFore && explicitSub && isNearDuplicateText(lFore, explicitSub));
+      const dupAllThree = Boolean(lTitle && lFore && lSub && isNearDuplicateText(lTitle, lSub) && isNearDuplicateText(lFore, lSub));
+      if (dupTitleFore || dupTitleSub || dupForeSub || dupAllThree) {
+        errors.push({
+          code: 'THREE_LAYER_TEXT_DUPLICATION',
+          segmentId: sid,
+          message: `${sid} 命中三层文字复读（标题/前景/字幕内容高度重复），请拆分主标题短语、前景关键证据与口播字幕职责`,
+        });
+      }
+    }
+  }
+
+  // === 步骤 6：双模式通用基线校验 ===
+  const constraints = manifest.constraints && typeof manifest.constraints === 'object' ? manifest.constraints : {};
+  const allowCommercialOnly = constraints.allow_commercial_only !== false;
+  const maxConsecutive =
+    Number.isInteger(constraints.max_consecutive_same_mechanism) && constraints.max_consecutive_same_mechanism >= 1
+      ? constraints.max_consecutive_same_mechanism
+      : 2;
+  const maxShare =
+    typeof constraints.max_mechanism_share === 'number' && constraints.max_mechanism_share > 0 && constraints.max_mechanism_share <= 1
+      ? constraints.max_mechanism_share
+      : 0.45;
+
   if (segments.length === 0) {
     errors.push({ code: 'EMPTY_SEGMENTS', segmentId: null, message: 'segments 不能为空，至少包含 1 个分镜段落' });
   }
 
-  // 1. 口播段落 100% 覆盖校验
-  const scriptSegments = Array.isArray(manifest.audio_master?.script_segments)
-    ? manifest.audio_master.script_segments
-    : [];
+  // 6.1 口播覆盖、总时长偏差与字幕安全区/单行字数
   const coveredScriptIds = new Set();
+  let maxSegEndS = 0;
   for (const seg of segments) {
     if (seg && typeof seg === 'object') {
       if (typeof seg.script_segment_id === 'string' && seg.script_segment_id.trim()) {
@@ -175,14 +721,14 @@ export function runComponentGate({
           if (String(sid || '').trim()) coveredScriptIds.add(String(sid).trim());
         }
       }
+      const es = Number(seg.end_s);
+      if (Number.isFinite(es) && es > maxSegEndS) maxSegEndS = es;
     }
   }
   const uncoveredScriptIds = [];
   for (const sc of scriptSegments) {
     const sid = String(sc?.id || '').trim();
-    if (sid && !coveredScriptIds.has(sid)) {
-      uncoveredScriptIds.push(sid);
-    }
+    if (sid && !coveredScriptIds.has(sid)) uncoveredScriptIds.push(sid);
   }
   if (uncoveredScriptIds.length > 0) {
     errors.push({
@@ -191,15 +737,28 @@ export function runComponentGate({
       message: `口播段落未达到 100% 覆盖，以下段落缺少对应画面安排：${uncoveredScriptIds.join('、')}`,
     });
   }
+  const masterDur = Number(manifest.audio_master?.duration_sec);
+  if (scriptSegments.length > 0 && Number.isFinite(masterDur) && masterDur > 0 && segments.length > 0) {
+    if (Math.abs(maxSegEndS - masterDur) > Math.max(2.0, masterDur * 0.25)) {
+      errors.push({
+        code: 'AUDIO_DURATION_DRIFT',
+        segmentId: null,
+        message: `分镜末段终点 ${maxSegEndS}s 与母钟总时长 ${masterDur}s 偏差过大`,
+      });
+    }
+  }
 
-  // 2. 逐段校验
+  const aspectRatio = String(manifest.aspect_ratio || '').trim();
+  const maxSubChars = aspectRatio === '16:9' ? 20 : 14;
+
   const seenSegIds = new Set();
   const mechanismSequence = [];
   const mechanismCounts = new Map();
+  const requiredAttrMap = new Map();
   let keyframesVerifiedCount = 0;
   let keyframesHumanReviewedCount = 0;
 
-  for (let i = 0; i < segments.length; i++) {
+  for (let i = 0; i < segments.length; i += 1) {
     const seg = segments[i];
     const sid = String(seg?.id || `segments[${i}]`).trim();
 
@@ -225,21 +784,36 @@ export function runComponentGate({
       });
     }
 
-    const visibleAction = String(seg.visible_action || '').trim();
-    if (BARE_TEXT_FALLBACK_RE.test(visibleAction) && !hasExplicitOriginalAuth(seg)) {
-      errors.push({
-        code: 'BARE_TEXT_FALLBACK_FORBIDDEN',
-        segmentId: sid,
-        message: `${sid} 禁止在未经当次显式授权下退化成「${visibleAction}」，请从机制目录重新选型或补充 original_authorization`,
-      });
-    } else if (nonEmptyLen(visibleAction) < 6) {
-      errors.push({
-        code: 'WEAK_VISIBLE_ACTION',
-        segmentId: sid,
-        message: `${sid} 缺少具体的可见对象与动作描述 visible_action（至少 6 个有效字符）`,
-      });
+    // 可选字幕单行字数与安全区校验
+    const explicitSubtitle = String(seg.subtitle_text ?? seg.subtitle ?? '').trim();
+    if (explicitSubtitle) {
+      const subCleanLen = explicitSubtitle.replace(/[\s。！？，、,.!?]+$/g, '').replace(/\s+/g, '').length;
+      if (subCleanLen > maxSubChars || /\r|\n/.test(explicitSubtitle)) {
+        errors.push({
+          code: 'SUBTITLE_TOO_LONG',
+          segmentId: sid,
+          message: `${sid} 单行字幕超长或含换行（当前 ${subCleanLen} 字，上限 ${maxSubChars} 字）`,
+        });
+      }
+    }
+    if (seg.subtitle_box && typeof seg.subtitle_box === 'object' && aspectRatio === '9:16') {
+      const { x, y, width, height } = seg.subtitle_box;
+      if (
+        Number.isFinite(x) &&
+        Number.isFinite(y) &&
+        Number.isFinite(width) &&
+        Number.isFinite(height) &&
+        (x < 116 || x + width > 924 || y < 140 || y + height > 1540)
+      ) {
+        errors.push({
+          code: 'SUBTITLE_OUT_OF_SAFE_ZONE',
+          segmentId: sid,
+          message: `${sid} 字幕框越出 9:16 安全区（要求 x∈[116,924], y>=140, 底留空>=380px）`,
+        });
+      }
     }
 
+    // 6.2 路由、可见动作与纯大字页拦截
     const rawRoute = typeof seg.visual_route === 'string' ? seg.visual_route.trim() : '';
     const routeValid = Boolean(rawRoute) && VALID_VISUAL_ROUTES.has(rawRoute);
     if (!routeValid) {
@@ -249,8 +823,24 @@ export function runComponentGate({
         message: `${sid} 的 visual_route 缺失或不在 6 类合法枚举内（当前：${JSON.stringify(seg.visual_route ?? null)}），仅允许：${Array.from(VALID_VISUAL_ROUTES).join('、')}`,
       });
     }
-    const isExempt = routeValid && EXEMPT_CANDIDATE_ROUTES.has(rawRoute);
 
+    const visibleAction = String(seg.visible_action || '').trim();
+    if (BARE_TEXT_FALLBACK_RE.test(visibleAction) && !hasExplicitOriginalAuth(seg)) {
+      errors.push({
+        code: 'BARE_TEXT_FALLBACK_FORBIDDEN',
+        segmentId: sid,
+        message: `${sid} 禁止在未经当次显式授权下退化成「${visibleAction}」，请从官方机制目录重新选型或补充 original_authorization`,
+      });
+    } else if (nonEmptyLen(visibleAction) < 6) {
+      errors.push({
+        code: 'WEAK_VISIBLE_ACTION',
+        segmentId: sid,
+        message: `${sid} 缺少具体的可见对象与动作描述 visible_action（至少 6 个有效字符）`,
+      });
+    }
+
+    // 6.3 parametric-code 候选校验（对每一个 selected + rejected 候选按 a..f 子序执行）
+    const isExempt = routeValid && EXEMPT_CANDIDATE_ROUTES.has(rawRoute);
     if (routeValid && !isExempt) {
       const candidates = Array.isArray(seg.candidates) ? seg.candidates : [];
       const uniqueCandIds = new Set();
@@ -264,7 +854,7 @@ export function runComponentGate({
         });
       }
 
-      for (let cIdx = 0; cIdx < candidates.length; cIdx++) {
+      for (let cIdx = 0; cIdx < candidates.length; cIdx += 1) {
         const cand = candidates[cIdx];
         const cid = String(cand?.id || '').trim();
         if (!cid) {
@@ -272,7 +862,7 @@ export function runComponentGate({
           continue;
         }
         if (uniqueCandIds.has(cid)) {
-          errors.push({ code: 'CANDIDATE_DUPLICATE', segmentId: sid, message: `${sid} 存在重复候选 id：${cid}` });
+          errors.push({ code: 'DUPLICATE_CANDIDATE_ID', segmentId: sid, message: `${sid} 存在重复候选 id：${cid}` });
         } else {
           uniqueCandIds.add(cid);
         }
@@ -289,18 +879,25 @@ export function runComponentGate({
         }
 
         const reason = String(cand.reason || '').trim();
-        if (nonEmptyLen(reason) < 6 || FILLER_REASON_RE.test(reason)) {
+        if (FILLER_REASON_RE.test(reason) || nonEmptyLen(reason) < 6) {
           errors.push({
             code: 'CANDIDATE_WEAK_REASON',
             segmentId: sid,
             message: `${sid} 候选 ${cid} 缺少具体取舍理由（当前："${reason}"，须至少 6 字且不得为敷衍空词）`,
           });
+          if (decision === 'rejected' && nonEmptyLen(reason) < 6) {
+            errors.push({
+              code: 'REJECTION_REASON_TOO_SHORT',
+              segmentId: sid,
+              message: `${sid} 淘汰候选 ${cid} 的淘汰理由过短（须至少 6 个有效字符）`,
+            });
+          }
         }
       }
 
       if (selectedCands.length !== 1) {
         errors.push({
-          code: 'SELECTED_CANDIDATE_COUNT_INVALID',
+          code: 'SELECTED_COUNT_INVALID',
           segmentId: sid,
           message: `${sid} 必须恰好选中 1 个候选（当前选中 ${selectedCands.length} 个）`,
         });
@@ -314,60 +911,118 @@ export function runComponentGate({
             message: `${sid} 的 selected_mechanism_id（${declaredId || '空'}）与 candidates 中 selected 项（${chosen.id}）不一致`,
           });
         }
-
-        // 许可证硬闸门
-        const licRes = evaluateLicense(chosen.license, { allowCommercialOnly });
-        if (!licRes.ok) {
-          errors.push({
-            code: 'LICENSE_BLOCKED',
-            segmentId: sid,
-            message: `${sid} 选中候选 ${chosen.id} 未通过许可证检查：${licRes.reason}`,
-          });
-        }
-
-        // 目录核验（如提供 --catalog）
-        if (catalog) {
-          const catItem = catalog.byId.get(chosen.id);
-          const isCustomAuthored = String(chosen.source || '').trim() === 'custom-authored';
-          if (!catItem) {
-            if (!isCustomAuthored) {
-              errors.push({
-                code: 'MECHANISM_NOT_IN_CATALOG',
-                segmentId: sid,
-                message: `${sid} 选中的机制 ${chosen.id} 未在目录中登记（若为本期自研请将 source 标为 custom-authored 并声明合法许可）`,
-              });
-            }
-          } else {
-            const catLic = evaluateLicense(catItem.license, { allowCommercialOnly });
-            if (!catLic.ok) {
-              errors.push({
-                code: 'CATALOG_LICENSE_BLOCKED',
-                segmentId: sid,
-                message: `${sid} 对应目录项 ${chosen.id} 许可证不合规：${catLic.reason}`,
-              });
-            }
-            if (catItem.provenance?.containsThirdPartyMedia === true) {
-              errors.push({
-                code: 'CATALOG_THIRD_PARTY_MEDIA_BLOCKED',
-                segmentId: sid,
-                message: `${sid} 对应目录项 ${chosen.id} 标记含第三方媒体（containsThirdPartyMedia=true），禁止直接商用复用`,
-              });
-            }
-            if (catItem.audio === true) {
-              warnings.push(`${sid} 目录项 ${chosen.id} 标记含自带音频（audio=true），请确认不与口播主音轨冲突`);
-            }
-            if (!catItem.group || !catItem.mode || !catItem.inputs) {
-              warnings.push(`${sid} 目录项 ${chosen.id} 缺少完整元数据字段（group/mode/inputs）`);
-            }
-          }
-        }
-
         mechanismSequence.push({ sid, id: chosen.id });
         mechanismCounts.set(chosen.id, (mechanismCounts.get(chosen.id) || 0) + 1);
       }
+
+      // 对每一个候选（含 selected 与 rejected）执行固定子序 a -> f
+      for (const cand of candidates) {
+        if (!cand || typeof cand !== 'object') continue;
+        const cid = String(cand.id || '').trim();
+        if (!cid) continue;
+
+        // a) custom-authored 在 Phase 1 全局关闭
+        if (String(cand.source || '').trim() === 'custom-authored') {
+          errors.push({
+            code: 'CUSTOM_AUTHORED_DISABLED_PHASE1',
+            segmentId: sid,
+            message: `${sid} 候选 ${cid} 声明 source="custom-authored"，Phase 1 全局关闭自定义/自建组件直通，仅允许官方哈希白名单目录`,
+          });
+        }
+
+        // b) 候选自身声明许可必须在 7 项商用白名单内
+        const candLicRes = evaluateLicense(cand.license, { allowCommercialOnly });
+        if (!candLicRes.ok) {
+          errors.push({
+            code: 'LICENSE_BLOCKED',
+            segmentId: sid,
+            message: `${sid} 候选 ${cid} 未通过许可证检查：${candLicRes.reason}`,
+          });
+        }
+
+        // c) 正交查表：shotcard: 仅查 --shot-index，无前缀仅查 --catalog
+        const isShotCard = cid.startsWith('shotcard:');
+        let officialItem = null;
+        if (isShotCard) {
+          if (!shotIndex) {
+            errors.push({
+              code: 'SHOT_INDEX_REQUIRED_FOR_SHOTCARD',
+              segmentId: sid,
+              message: `${sid} 候选 ${cid} 属于镜头卡，但未提供官方 --shot-index`,
+            });
+            continue;
+          }
+          officialItem = shotIndex.byId.get(cid) || null;
+          if (!officialItem) {
+            errors.push({
+              code: 'MECHANISM_NOT_IN_CATALOG',
+              segmentId: sid,
+              message: `${sid} 镜头卡 ${cid} 未在官方镜头卡索引中登记`,
+            });
+            continue;
+          }
+        } else {
+          officialItem = catalog.byId.get(cid) || null;
+          if (!officialItem) {
+            errors.push({
+              code: 'MECHANISM_NOT_IN_CATALOG',
+              segmentId: sid,
+              message: `${sid} 组件 ${cid} 未在官方机制目录中登记`,
+            });
+            continue;
+          }
+        }
+
+        // d) 纯函数校验目录条目自身许可与第三方媒体边界
+        const entryCompliance = validateCatalogEntryCompliance(officialItem, sid, { allowCommercialOnly });
+        if (!entryCompliance.ok) {
+          errors.push(...entryCompliance.errors);
+        }
+
+        // e) 许可证 1:1 等值断言
+        const declaredLic = String(cand.license || '').trim();
+        const officialLic = String(officialItem.license || '').trim();
+        if (declaredLic !== officialLic) {
+          errors.push({
+            code: 'LICENSE_LABEL_MISMATCH',
+            segmentId: sid,
+            message: `${sid} 候选 ${cid} 声明许可证 "${declaredLic}" 与官方登记 "${officialLic}" 不一致`,
+          });
+        }
+
+        // f) Apache-2.0 署名防剥离校验 + 汇总选中项至 required_attributions[]
+        if (officialLic === 'Apache-2.0') {
+          const officialAttr = normalizeWs(isShotCard ? officialItem.attribution : officialItem.provenance?.attribution);
+          if (!officialAttr) {
+            errors.push({
+              code: 'OFFICIAL_APACHE_ATTRIBUTION_MISSING',
+              segmentId: sid,
+              message: `${sid} 官方 Apache-2.0 条目 ${cid} 缺少有效署名信息`,
+            });
+          } else {
+            if (cand.attribution !== undefined) {
+              const candAttrNorm = normalizeWs(cand.attribution);
+              if (!candAttrNorm || !candAttrNorm.includes(officialAttr)) {
+                errors.push({
+                  code: 'APACHE_ATTRIBUTION_TAMPERED',
+                  segmentId: sid,
+                  message: `${sid} 候选 ${cid} 的 Apache-2.0 署名被置空或篡改（须包含完整官方署名 "${officialAttr}"）`,
+                });
+              }
+            }
+            if (String(cand.decision || '').trim() === 'selected' && !requiredAttrMap.has(cid)) {
+              requiredAttrMap.set(cid, {
+                id: cid,
+                license: 'Apache-2.0',
+                attribution: officialAttr,
+              });
+            }
+          }
+        }
+      }
     }
 
-    // keyframes 阶段强验真：文件存在、安全边界、魔数头、SHA-256 一致
+    // === 步骤 7：stage === "keyframes" 单数 seg.keyframe 验真 ===
     if (stage === 'keyframes') {
       const kf = seg.keyframe;
       if (!kf || typeof kf !== 'object' || !String(kf.path || '').trim()) {
@@ -405,8 +1060,8 @@ export function runComponentGate({
                 message: `${sid} 关键帧哈希不匹配（声明 ${declaredSha.slice(0, 12)}…，实盘 ${actualSha.slice(0, 12)}…）`,
               });
             } else {
-              keyframesVerifiedCount++;
-              if (kf.human_reviewed === true) keyframesHumanReviewedCount++;
+              keyframesVerifiedCount += 1;
+              if (kf.human_reviewed === true) keyframesHumanReviewedCount += 1;
             }
           }
         }
@@ -414,12 +1069,12 @@ export function runComponentGate({
     }
   }
 
-  // 3. 整期连用与单一机制占比阈值校验
+  // 6.4 整期连用与单一机制占比阈值校验
   let runLen = 0;
   let prevId = null;
   for (const item of mechanismSequence) {
     if (item.id === prevId) {
-      runLen++;
+      runLen += 1;
     } else {
       prevId = item.id;
       runLen = 1;
@@ -438,7 +1093,7 @@ export function runComponentGate({
       const share = count / mechanismSequence.length;
       if (share > maxShare + 1e-9) {
         errors.push({
-          code: 'MECHANISM_DOMINANCE_EXCEEDED',
+          code: 'MECHANISM_SHARE_EXCEEDED',
           segmentId: null,
           message: `机制 ${mid} 全片占比 ${(share * 100).toFixed(1)}%（${count}/${mechanismSequence.length}），超过上限 ${(maxShare * 100).toFixed(0)}%，请丰富整期表达`,
         });
@@ -448,23 +1103,30 @@ export function runComponentGate({
 
   const technicalPassed = errors.length === 0;
   const humanReviewedAll = stage === 'keyframes' && segments.length > 0 && keyframesHumanReviewedCount === segments.length;
+  const requiredAttributions = [...requiredAttrMap.values()].sort((a, b) => a.id.localeCompare(b.id));
 
   return {
     ok: technicalPassed,
     exitCode: technicalPassed ? EXIT_OK : EXIT_GATE_FAIL,
     action: 'check',
     stage,
+    mode,
     manifest: absManifest,
-    catalogLoaded: Boolean(catalog),
-    catalogCount: catalog ? catalog.count : 0,
+    catalogId: catTrust.entry.id,
+    catalogLoaded: true,
+    catalogCount: catalog.count,
+    shotIndexId: shotTrust ? shotTrust.entry.id : null,
+    shotIndexCount: shotIndex ? shotIndex.count : 0,
     technical_passed: technicalPassed,
     human_reviewed_all: humanReviewedAll,
+    required_attributions: requiredAttributions,
     summary: {
       totalSegments: segments.length,
       scriptSegmentsTotal: scriptSegments.length,
-      scriptCoverageRatio: scriptSegments.length > 0
-        ? Math.round(((scriptSegments.length - uncoveredScriptIds.length) / scriptSegments.length) * 1000) / 1000
-        : 1,
+      scriptCoverageRatio:
+        scriptSegments.length > 0
+          ? Math.round(((scriptSegments.length - uncoveredScriptIds.length) / scriptSegments.length) * 1000) / 1000
+          : 1,
       uniqueMechanismsUsed: mechanismCounts.size,
       ...(stage === 'keyframes'
         ? { keyframesVerified: keyframesVerifiedCount, keyframesHumanReviewed: keyframesHumanReviewedCount }
@@ -478,9 +1140,17 @@ export function runComponentGate({
 function printHelp() {
   console.log(
     [
-      '用法：node scripts/component-gate.mjs check --manifest <storyboard-manifest.json> [--stage plan|keyframes] [--catalog <catalog.json>] [--json]',
+      '用法：',
+      '  node scripts/component-gate.mjs check \\',
+      '    --manifest <storyboard-manifest.json> \\',
+      '    --catalog <official-catalog.json> \\',
+      '    [--shot-index <official-shot-cards-index.json>] \\',
+      '    [--mode product-ab-roll|legacy-knowledge] \\',
+      '    [--product-brief <product-brief.json>] \\',
+      '    [--project-dir <director-project-dir>] \\',
+      '    [--stage plan|keyframes] [--json]',
       '',
-      '说明：强制校验口播 100% 覆盖、每段 Top-3 候选及具体理由、商用许可白名单、整期去重阈值与 keyframes 阶段文件哈希/魔数头。',
+      '说明：强制校验官方 Canonical JSON 哈希白名单、产品 A/B-Roll 证据对账（或纯知识 legacy-knowledge）、Top-3 候选理由、许可等值与 Apache 署名、去重上限及 keyframes 验真。',
     ].join('\n')
   );
 }
@@ -489,6 +1159,13 @@ const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPat
 if (isMain) {
   try {
     const { flags, positional } = parseCliArgs(process.argv.slice(2));
+    for (const k of Object.keys(flags)) {
+      if (!ALLOWED_CLI_FLAGS.has(k)) {
+        const err = new Error(`不支持的参数：--${k}`);
+        err.code = 'BAD_INPUT';
+        throw err;
+      }
+    }
     const cmd = positional[0];
     if (flags.help || !cmd) {
       printHelp();
@@ -502,7 +1179,11 @@ if (isMain) {
     const res = runComponentGate({
       manifestPath: flags.manifest,
       stage: flags.stage || 'plan',
+      mode: flags.mode || 'product-ab-roll',
       catalogPath: flags.catalog || '',
+      shotIndexPath: flags['shot-index'] || '',
+      productBriefPath: flags['product-brief'] || '',
+      projectDir: flags['project-dir'] || '',
     });
     emitResult(res, { asJson: Boolean(flags.json) });
     process.exit(res.exitCode);

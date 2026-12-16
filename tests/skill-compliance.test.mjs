@@ -10,7 +10,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ALLOWED_EXTS = new Set([
   '.md', '.txt', '.js', '.mjs', '.cjs', '.ts', '.py', '.sh', '.ps1', '.json', '.yml', '.yaml', '.toml',
 ]);
-const ALLOWED_EXTENSIONLESS = new Set(['LICENSE', 'NOTICE', 'README', 'CHANGELOG', '.gitignore', '.gitkeep']);
+const ALLOWED_EXTENSIONLESS = new Set(['LICENSE', 'NOTICE', 'README', 'CHANGELOG', '.gitignore', '.gitkeep', '.gitattributes']);
 
 // 动态拼装禁扫模式，防止本测试文件自身包含被扫描器命中的字面量
 const FORBIDDEN_PATTERNS = [
@@ -147,21 +147,21 @@ test('skill-compliance: 如 SKILL.md / references / assets 已落盘，同步校
   }
 });
 
-test('skill-compliance: 参考分册数量（01–07）与 README / SKILL 导航索引一致且无已移除技能残留', () => {
+test('skill-compliance: 参考分册数量（01–09）与 README / SKILL 导航索引一致且无已移除技能残留', () => {
   const refDir = path.join(ROOT, 'references');
   assert.ok(fs.existsSync(refDir), '缺少 references/ 目录');
   const refFiles = fs.readdirSync(refDir).filter((ent) => ent.endsWith('.md')).sort();
-  assert.equal(refFiles.length, 7, `references/ 下应恰好有 7 篇 .md 分册（当前 ${refFiles.length} 篇）`);
+  assert.equal(refFiles.length, 9, `references/ 下应恰好有 9 篇 .md 分册（当前 ${refFiles.length} 篇）`);
   assert.deepEqual(
     refFiles.map((f) => f.slice(0, 2)),
-    ['01', '02', '03', '04', '05', '06', '07'],
-    `references/ 分册编号应连续覆盖 01–07：${refFiles.join(', ')}`,
+    ['01', '02', '03', '04', '05', '06', '07', '08', '09'],
+    `references/ 分册编号应连续覆盖 01–09：${refFiles.join(', ')}`,
   );
 
   const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8');
   const skill = fs.readFileSync(path.join(ROOT, 'SKILL.md'), 'utf8');
 
-  assert.match(readme, /01[–-]07/, 'README.md 应写明 references 范围为 01–07');
+  assert.match(readme, /01[–-]09/, 'README.md 应写明 references 范围为 01–09');
   for (const refFile of refFiles) {
     assert.ok(
       skill.includes(`references/${refFile}`),

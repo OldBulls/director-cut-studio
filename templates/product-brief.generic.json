@@ -1,0 +1,76 @@
+{
+  "schemaVersion": 1,
+  "product": {
+    "id": "example-cli-tool",
+    "name": "示例命令行工具",
+    "category": "本地效率工具",
+    "one_line_value": "把杂乱的原始网页文档离线抽取为结构干净的 Markdown 笔记，不依赖云端中转"
+  },
+  "audience_and_scene": {
+    "primary_audience": "每天整理网页资料并复用给本地知识库的内容创作者与研发者",
+    "trigger_scene": "复制长文章进笔记时夹带导航栏、弹窗广告与乱码格式，需要反复手工清理"
+  },
+  "pain_and_cost": {
+    "pain_summary": "每篇网页文章手工删导航栏、改标题层级与修复断行平均耗费数分钟，批量整理直接打断思路",
+    "cost_claim_id": "C-COST-01",
+    "cost_evidence": {
+      "metric_statement": "整理 10 篇技术长文手工清理耗时约 25 分钟，占整个资料消化流程的 40% 以上",
+      "methodology_or_source": "作者在 10 篇公开技术文档样本上用秒表实测手工复制清洗耗时（2026-12 基准）",
+      "proof_type": "formula_estimate",
+      "formula_note": "10 篇 × 2.5 分钟手工清洗 = 25 分钟，对比单条命令批处理耗时",
+      "media_type": "text"
+    }
+  },
+  "existing_alternatives": [
+    {
+      "approach": "浏览器全选复制粘贴",
+      "structural_flaw": "把侧边栏、页脚链接与隐藏样式一起带入正文，二次清理成本高"
+    },
+    {
+      "approach": "在线剪藏网页服务",
+      "structural_flaw": "需要上传页面到第三方服务器且难以接入本地批处理脚本"
+    }
+  ],
+  "capability_and_proofs": [
+    {
+      "claim_id": "C-PROOF-01",
+      "capability_statement": "本地单条命令直接输出去噪后的干净正文与标准标题层级",
+      "proof": {
+        "proof_type": "before_after_screenshot",
+        "before_asset_rel_path": "proofs/before-raw-page.png",
+        "after_asset_rel_path": "proofs/after-clean-markdown.png",
+        "before_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "after_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "media_type": "image",
+        "observable_outcome": "左图原始网页夹杂广告与侧边栏，右图输出仅保留正文、代码块与正确层级"
+      }
+    },
+    {
+      "claim_id": "C-PROOF-02",
+      "capability_statement": "全程离线在终端运行，实机局部推近可验证零外发与退出码 0",
+      "proof": {
+        "proof_type": "real_capture",
+        "asset_rel_path": "proofs/cli-capture.png",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "media_type": "image",
+        "observable_outcome": "终端命令 1 秒内返回干净输出文件与统计摘要"
+      }
+    }
+  ],
+  "why_this_product": {
+    "core_differentiator": "纯本地确定性解析规则，不消耗大模型额度、不依赖登录态，可直接串入自动化流水线",
+    "switching_or_fallback_guarantee": "输出标准纯文本 Markdown，随时可用任意编辑器打开或一键回退旧流程，无锁定成本"
+  },
+  "cta": {
+    "single_action": "保存这条命令卡片，下一次整理网页资料直接本地试跑一篇",
+    "hold_min_sec": 1.5
+  },
+  "production_prefs": {
+    "host_mode": "voice_anchor_stage",
+    "platform": "douyin",
+    "aspect_ratio": "9:16",
+    "target_duration_sec": 60,
+    "render_engine_pref": "remotion",
+    "preferred_skin_id": "clean-product-glass"
+  }
+}

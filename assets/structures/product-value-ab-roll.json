@@ -1,0 +1,186 @@
+{
+  "schemaVersion": "1.0",
+  "id": "product-value-ab-roll",
+  "name": "通用产品口播 A/B-Roll 七拍价值说服链",
+  "summary": "面向任意软件/工具/服务产品的通用七拍 A/B-Roll 叙事骨架：痛点钩子 → 现状成本 → 替代失灵 → 能力转折 → 实证硬核 → 核心差异 → 低门槛行动，全链路坚持 1 Claim = 1 Proof。",
+  "recommendedTier": "express",
+  "platforms": [
+    "douyin",
+    "channels",
+    "xiaohongshu",
+    "bilibili",
+    "youtube"
+  ],
+  "contentTags": [
+    "产品宣传",
+    "实机演示",
+    "效率对比",
+    "痛点止损",
+    "A/B-Roll"
+  ],
+  "durationTargetSec": 60,
+  "durationRangeSec": {
+    "min": 40,
+    "max": 120
+  },
+  "coreFourBeats": {
+    "beatIds": [
+      "pain_hook",
+      "capability_turn",
+      "live_proof",
+      "cta"
+    ],
+    "shareRatios": [
+      0.18,
+      0.20,
+      0.44,
+      0.18
+    ]
+  },
+  "beats": [
+    {
+      "beatId": "pain_hook",
+      "label": "零秒痛点钩子",
+      "duty": "前 3 秒用具体高频使用摩擦定住目标用户视线，直指真实痛点而不寒暄。",
+      "shareRatio": 0.11,
+      "durationHintSec": 7,
+      "allowedRoutes": [
+        "real_footage",
+        "parametric-code",
+        "real_capture",
+        "optional_gen_media"
+      ],
+      "mechanismGroups": [
+        "结论胶囊收束",
+        "列表展开与画布移交"
+      ],
+      "defaultRollRole": "a_roll_anchor",
+      "retentionGoal": "用具体工作场景和反差句直接锁人，禁止空泛口号与自我介绍。",
+      "handoffRule": "主讲定锚或焦点标签自然推入现状成本证据段。"
+    },
+    {
+      "beatId": "status_quo_cost",
+      "label": "现状隐性成本",
+      "duty": "用带明确口径的量化耗时、返工或损耗证据，把抽象痛点转成可感知代价。",
+      "shareRatio": 0.13,
+      "durationHintSec": 8,
+      "allowedRoutes": [
+        "parametric-code",
+        "sourced_chart",
+        "official_evidence",
+        "real_capture"
+      ],
+      "mechanismGroups": [
+        "数字滚数与账单",
+        "双态反差对比",
+        "证据出处引用卡"
+      ],
+      "defaultRollRole": "b_roll_proof",
+      "retentionGoal": "每个数字必须挂靠 product-brief 核验口径，严禁无出处统计数字。",
+      "handoffRule": "成本落定后保留关键代价数字，交回主讲拆解常见替代方案为何失灵。"
+    },
+    {
+      "beatId": "alternatives_fail",
+      "label": "替代方案结构死穴",
+      "duty": "冷静指出常见旧方案的结构性局限，不拉踩具体商标，建立换用动机。",
+      "shareRatio": 0.13,
+      "durationHintSec": 8,
+      "allowedRoutes": [
+        "real_footage",
+        "parametric-code",
+        "official_evidence"
+      ],
+      "mechanismGroups": [
+        "双态反差对比",
+        "证据出处引用卡",
+        "结论胶囊收束"
+      ],
+      "defaultRollRole": "a_roll_anchor",
+      "retentionGoal": "回切主讲/声音主舞台换气，防止 B-roll 长时间独白漂移。",
+      "handoffRule": "旧方案瓶颈标签翻转为本产品核心机制的切入锚点。"
+    },
+    {
+      "beatId": "capability_turn",
+      "label": "核心能力转折",
+      "duty": "用一句话讲清本产品如何从根因破局，并预告即将呈现的真实操作证据。",
+      "shareRatio": 0.12,
+      "durationHintSec": 7,
+      "allowedRoutes": [
+        "real_footage",
+        "parametric-code",
+        "real_capture"
+      ],
+      "mechanismGroups": [
+        "列表展开与画布移交",
+        "真实界面聚光推近",
+        "章节转场卡"
+      ],
+      "defaultRollRole": "ab_bridge",
+      "retentionGoal": "建立清晰的「机制→实证」预期桥接，让下一拍实机画面自带目标感。",
+      "handoffRule": "按词级触发词切入全幅实证 B-roll。"
+    },
+    {
+      "beatId": "live_proof",
+      "label": "实证硬核演示",
+      "duty": "以真实截图、局部推近录屏、前后对比或可复核输出兑现核心能力主张。",
+      "shareRatio": 0.29,
+      "durationHintSec": 17,
+      "allowedRoutes": [
+        "real_capture",
+        "parametric-code",
+        "official_evidence",
+        "sourced_chart",
+        "real_footage"
+      ],
+      "mechanismGroups": [
+        "录屏局部放大与光标演出",
+        "真实界面聚光推近",
+        "终端与代码指令输入",
+        "双态反差对比"
+      ],
+      "defaultRollRole": "b_roll_proof",
+      "retentionGoal": "严格落实 1 Claim = 1 Proof，焦点推近 1.6-2.4x，连续 B-roll 不超 3 段或 18 秒。",
+      "handoffRule": "实证结果定格留足阅读窗后收缩回核心差异总结。"
+    },
+    {
+      "beatId": "why_this_differentiator",
+      "label": "核心差异与回退保障",
+      "duty": "讲明为何选这款产品以及低迁移成本/可回退保障，打消最后顾虑。",
+      "shareRatio": 0.13,
+      "durationHintSec": 8,
+      "allowedRoutes": [
+        "parametric-code",
+        "sourced_chart",
+        "official_evidence",
+        "real_footage"
+      ],
+      "mechanismGroups": [
+        "双态反差对比",
+        "真实界面聚光推近",
+        "步骤清单打勾"
+      ],
+      "defaultRollRole": "ab_bridge",
+      "retentionGoal": "把技术证据翻译成用户带得走的决策依据与安全感。",
+      "handoffRule": "核心差异卡片收束至单一可执行的低门槛行动指令。"
+    },
+    {
+      "beatId": "cta",
+      "label": "单一低门槛行动",
+      "duty": "只给一个清晰、可截图留存的下一步行动并停稳至少 1.2 秒。",
+      "shareRatio": 0.09,
+      "durationHintSec": 5,
+      "allowedRoutes": [
+        "real_footage",
+        "parametric-code",
+        "real_capture"
+      ],
+      "mechanismGroups": [
+        "步骤清单打勾",
+        "结论胶囊收束"
+      ],
+      "defaultRollRole": "a_roll_anchor",
+      "retentionGoal": "单焦点停稳 ≥ 1.2 秒，严禁堆叠多个口令或违规导流词。",
+      "handoffRule": "画面干净定格直至母钟音频自然结束。"
+    }
+  ]
+}

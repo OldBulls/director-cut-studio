@@ -45,8 +45,8 @@ brief ──► breakdown ──► plan ──► keyframes ──► render �
 | --- | --- | --- | --- |
 | `brief` | 明确受众、核心论点、双轨文稿、平台画幅与 `$0` 本机或付费预算边界 | 违禁导流词扫描；若含付费生成请求，须先获用户预算授权 | 锁定后的文稿或项目简报文档 |
 | `breakdown` | （有参考片时）拆解参考视频节奏与原创改造方案；（无参考片时）登记原创结构说明 | `ref-breakdown.mjs validate`（核验 `adapt_plan` 与零原片盗用） | `reference-breakdown.json` |
-| `plan` | 基于真实母钟时长切分段落，完成每段视觉路由与 Top-3 机制选型 | `component-gate.mjs check --stage plan`（100% 覆盖、理由齐全、许可合规） | `storyboard-manifest.json` |
-| `keyframes` | 由场景代码带入本期真实最长文案与真实截图产出关键帧及接缝帧 | `component-gate.mjs check --stage keyframes` + `keyframe-manifest.mjs verify` | `keyframes-manifest.json`（及可选 `contact-sheet.png`） |
+| `plan` | 基于真实母钟时长切分段落，完成每段视觉路由与 Top-3 机制选型 | `component-gate.mjs check --stage plan`（由 `project-ctl.mjs advance` 自动直调；产品项目走 `product-ab-roll`，纯知识项目走 `--mode legacy-knowledge` + 官方 `--catalog`） | `storyboard-manifest.json` |
+| `keyframes` | 由场景代码带入本期真实最长文案与真实截图产出关键帧及接缝帧 | `project-ctl.mjs advance --to keyframes` 联动 `keyframe-manifest.mjs verify` + `component-gate.mjs check --stage keyframes` | `keyframes-manifest.json`（及可选 `contact-sheet.png`） |
 | `render` | 调用 `hyperframes` 或 `remotion` 完成分段/全片渲染与动态自检 | 解码完整性、单行字幕零孤字、20:9 安全区、无自绘进度条、无死定格慢推 | 渲染预览或主画面视频文件 |
 | `audio_qa` | 无偏中英专名发音盲转复核、音效/BGM 让位混音、响度真峰值与逐句审听 | 真峰值 `≤ -1.0 dBTP`、综合响度达标、100% 逐句四项监听零未解故障 | 音频质检报告与逐句监听表 |
 | `draft_ready` | 导出带 `faststart` 的最终 MP4 与平台原生章节文件，执行隐私边界扫描 | `project-ctl.mjs verify-boundary`（零私有绝对路径、零密钥、零受限字体打包） | 最终交付清单与 `native-chapters.json` |

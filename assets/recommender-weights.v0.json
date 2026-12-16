@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "version": "0.1.0",
+  "description": "Phase 1 确定性只读组件推荐五维评分权重配置（总分 100）",
+  "weights": {
+    "beatAndRollMatch": 30,
+    "relationalActionFit": 22,
+    "durationFit": 18,
+    "diversityAndFreshness": 20,
+    "historicalAdoption": 10
+  },
+  "defaults": {
+    "historicalAdoptionDefaultScore": 5.0,
+    "nearMissPenalty": 15,
+    "sameRoleBackfillEnabled": true,
+    "topK": 3
+  }
+}

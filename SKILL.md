@@ -60,19 +60,25 @@ node <skill-dir>/scripts/ref-breakdown.mjs validate --file <proj>/reference-brea
 node <skill-dir>/scripts/ref-breakdown.mjs export-md --file <proj>/reference-breakdown.json --out <proj>/reference-breakdown.md --json
 
 # 4. 分镜规划（plan）与真实关键帧（keyframes）组件选型/去重/许可证白名单门禁
-node <skill-dir>/scripts/component-gate.mjs check --manifest <proj>/storyboard-manifest.json --stage plan --catalog <skill-dir>/assets/mechanisms/catalog.json --json
-node <skill-dir>/scripts/component-gate.mjs check --manifest <proj>/storyboard-manifest.json --stage keyframes --catalog <skill-dir>/assets/mechanisms/catalog.json --json
+# 产品口播默认模式（product-ab-roll，使用官方 42 组件 + 157 镜头卡 + product-brief）
+node <skill-dir>/scripts/component-recommender.mjs build-brief --product-brief <proj>/product-brief.json --script-timeline <proj>/script-timeline.json --out <proj>/storyboard-brief.json --json
+node <skill-dir>/scripts/component-recommender.mjs recommend --brief <proj>/storyboard-brief.json --catalog <video-components>/catalog.json --shot-index <video-components>/shot-cards-index.json --emit-manifest-draft <proj>/storyboard-manifest.json --json
+node <skill-dir>/scripts/component-gate.mjs check --manifest <proj>/storyboard-manifest.json --product-brief <proj>/product-brief.json --catalog <video-components>/catalog.json --shot-index <video-components>/shot-cards-index.json --stage plan --json
+# 纯知识口播兼容模式（legacy-knowledge，默认使用内置 12 条机制目录）
+node <skill-dir>/scripts/component-gate.mjs check --mode legacy-knowledge --manifest <proj>/storyboard-manifest.json --stage plan --catalog <skill-dir>/assets/mechanisms/catalog.json --json
+node <skill-dir>/scripts/component-gate.mjs check --mode legacy-knowledge --manifest <proj>/storyboard-manifest.json --stage keyframes --catalog <skill-dir>/assets/mechanisms/catalog.json --json
 
-# 5. 关键帧与段间切点抽帧计划、魔数头+SHA-256 核验、可选 FFmpeg 审片网格图
+# 5. 参考片深看飞轮 L0 离线拆片（14 维 craft_anatomy）与关键帧抽帧核验
+node <skill-dir>/scripts/flywheel-digest.mjs --source-adapter direct-input --file <sample.mp4> --out-dir <proj>/fw-out --json
 node <skill-dir>/scripts/keyframe-manifest.mjs plan --manifest <proj>/storyboard-manifest.json --out <proj>/keyframes-manifest.json --include-seams --json
 node <skill-dir>/scripts/keyframe-manifest.mjs verify --kf <proj>/keyframes-manifest.json --json
 node <skill-dir>/scripts/keyframe-manifest.mjs sheet --video <proj>/preview.mp4 --kf <proj>/keyframes-manifest.json --out <proj>/contact-sheet.png --json
 ```
 
-## 5. 四层动态模板选型与重点成片提纯
+## 5. 四层动态模板选型与官方资产白名单边界
 
-- **拒绝整片焊死的固定套模**：每次按「内容意图标签 + 目标平台画幅 + 近期轮换防重」从 **L1 叙事结构**（`assets/structures/` 4 套）× **L2 参数化静音机制**（`assets/mechanisms/catalog.json` 12 条，均 `mode: "parametric-code", audio: false`）× **L3 去品牌皮肤 Tokens**（`assets/skins/` 4 套，仅引用系统或 `SIL OFL` 开源字体名）× **L4 平台规格**动态组合。
-- **重点成片反哺入库**：高表现定制镜头先剥离当期私有文案、姓名与业务截图，抽成 `inputs` 参数并读取 `skinTokens`，补齐商业友好 `license` 与 `provenance` 后通过 `component-gate.mjs` 与 `verify-boundary` 校验即可沉淀入本地自定义库。
+- **拒绝整片焊死的固定套模**：每次按「内容意图标签 + 目标平台画幅 + 近期轮换防重」从 **L1 叙事结构**（`assets/structures/` 5 套，含通用产品七拍 `product-value-ab-roll`）× **L2 参数化静音机制与镜头卡**（纯知识内置 12 条或官方 42 组件 + 157 镜头卡，均受 `assets/official-catalog-hashes.json` Canonical JSON SHA-256 白名单验真）× **L3 去品牌皮肤 Tokens**（`assets/skins/` 4 套，仅引用系统或 `SIL OFL` 开源字体名）× **L4 平台规格**动态组合。
+- **Phase 1 静态资产边界**：门禁强制要求显式传入经官方哈希白名单验真的 `--catalog`（产品模式配官方 42 目录 + 157 镜头卡索引），全局关闭未登记的 `custom-authored` 直通，并在通过时输出 `required_attributions[]` 保护 Apache-2.0 署名完整。
 
 ## 6. 参考分册按需导航（`references/`）
 
@@ -83,5 +89,7 @@ node <skill-dir>/scripts/keyframe-manifest.mjs sheet --video <proj>/preview.mp4 
 | 编写 Top-3 机制候选理由、过许可证白名单、处理实机录屏凭证夹断与关键帧验真 | `references/03-component-selection-gate.md` |
 | 锁定母钟音频、无偏英文发音盲转、真人口播外科粗剪、响度峰值与人声分轨边界 | `references/04-audio-and-stems.md` |
 | 查询外部渲染器与开源工具自装建议、商业授权阈值与上游许可证红线 | `references/05-optional-upstream-tools.md` |
-| 组合 L1–L4 四层动态模板、核对各平台安全区与字幕规格、将重点成片脱敏提纯入库 | `references/06-video-templates-and-mechanisms.md` |
+| 组合 L1–L4 四层动态模板、核对各平台安全区与字幕规格 | `references/06-video-templates-and-mechanisms.md` |
 | 把控段落张弛、单镜主次、动效停顿、画面清晰可读、声音节制与成片自检 | `references/07-choreography-and-aesthetics.md` |
+| 编写通用产品简报、运行七拍 A/B-Roll 编排与确定性只读组件推荐 | `references/08-ab-roll-product-narrative.md` |
+| 执行收藏夹/参考片 L0 离线深看、配额地址守卫与 14 维审美笔记沉淀 | `references/09-flywheel-cleanroom-sop.md` |

@@ -38,18 +38,26 @@ director-cut-studio/
 ├── README.md                 # 本说明文档
 ├── LICENSE                   # MIT License (Copyright (c) 2026 OldBulls)
 ├── THIRD_PARTY_NOTICES.md    # 许可说明与外部工具参考边界
-├── references/               # 01–07 状态门禁、拆解、选型、音频、外部工具、模板与编排审美指南
-├── assets/                   # 叙事结构(4) / 去品牌皮肤 Tokens(4) / 自编参数化机制卡(12) 与代码原语(2)
-├── schemas/                  # 三份结构化 JSON 模板（与脚本校验口径一致）
+├── references/               # 01–09 状态门禁、拆解、选型、音频、外部工具、模板、审美、A/B-Roll 与深看飞轮指南
+├── assets/                   # 叙事结构(5) / 皮肤 Tokens(4) / 自编机制卡(12) / 权重与官方哈希白名单 / 原语(2)
+├── templates/                # 通用中性产品简报模板（product-brief.generic.json）
+├── schemas/                  # 3 份结构化模板 + 3 份 Phase 1 校验 Schema
 │   ├── project-state.template.json
 │   ├── breakdown.template.json
-│   └── storyboard-manifest.template.json
-├── scripts/                  # 零依赖 Node.js ESM 门禁与探测脚本
+│   ├── storyboard-manifest.template.json
+│   ├── product-brief.schema.json
+│   ├── storyboard-brief.schema.json
+│   └── craft-anatomy.schema.json
+├── scripts/                  # 零依赖 Node.js ESM 门禁、推荐与离线深看脚本
 │   ├── lib/fs-safe.mjs       # 跨平台安全路径、realpath、junction 检测、魔数头、SHA-256
-│   ├── env-probe.mjs         # 只读多媒体与音频环境探测（含断链 venv 与 Python 版本提示）
-│   ├── project-ctl.mjs       # 项目初始化、显式风格锁、Express 直出授权、诚实状态机与边界扫描
-│   ├── ref-breakdown.mjs     # 参考视频拆解初始化、合规校验与 Markdown 导出
-│   ├── component-gate.mjs    # 口播 100% 覆盖、Top-3 候选理由、许可白名单与关键帧门禁
+│   ├── lib/official-assets.mjs # 跨技能资产定位、Canonical JSON SHA-256 与 10 键校验器
+│   ├── lib/jsonl-ledger.mjs  # 原子硬链锁 + event_id + crc32 JSONL 账本
+│   ├── env-probe.mjs         # 只读多媒体、音频与飞轮 L0/L1 环境探测
+│   ├── project-ctl.mjs       # 项目初始化、风格锁、Express 直出授权、直调门禁状态机与边界扫描
+│   ├── ref-breakdown.mjs     # 参考视频拆解（含 14 维 craft_anatomy）、合规校验与 Markdown 导出
+│   ├── flywheel-digest.mjs   # 零内置 HTTP 调用的三源离线深看拆片（配额与地址双层守卫）
+│   ├── component-recommender.mjs # 产品简报转分镜需求单（build-brief）与官方 42+157 只读推荐（recommend）
+│   ├── component-gate.mjs    # 七步强校验门禁（哈希白名单、产品 A/B-Roll 证据、许可等值与 Apache 署名）
 │   └── keyframe-manifest.mjs # 关键帧/接缝清单、SHA-256 校验与可选 FFmpeg 网格图
 └── tests/                    # Node 原生 node:test 跨平台单元测试与合规自检
 ```
@@ -83,11 +91,15 @@ node scripts/ref-breakdown.mjs init --out ./my-video/reference-breakdown.json --
 node scripts/ref-breakdown.mjs validate --file ./my-video/reference-breakdown.json --json
 node scripts/ref-breakdown.mjs export-md --file ./my-video/reference-breakdown.json --out ./my-video/reference-breakdown.md --json
 
-# 4. 组件选型与关键帧门禁校验（可传机制目录 assets/mechanisms/catalog.json）
-node scripts/component-gate.mjs check --manifest ./my-video/storyboard-manifest.json --stage plan --catalog ./assets/mechanisms/catalog.json --json
-node scripts/component-gate.mjs check --manifest ./my-video/storyboard-manifest.json --stage keyframes --catalog ./assets/mechanisms/catalog.json --json
+# 4. 组件选型与关键帧门禁校验（默认产品 A/B-Roll 模式 / 可选纯知识 legacy-knowledge 模式，必填官方 --catalog）
+node scripts/component-recommender.mjs build-brief --product-brief ./my-video/product-brief.json --script-timeline ./my-video/script-timeline.json --out ./my-video/storyboard-brief.json --json
+node scripts/component-recommender.mjs recommend --brief ./my-video/storyboard-brief.json --catalog <video-components>/catalog.json --shot-index <video-components>/shot-cards-index.json --emit-manifest-draft ./my-video/storyboard-manifest.json --json
+node scripts/component-gate.mjs check --manifest ./my-video/storyboard-manifest.json --product-brief ./my-video/product-brief.json --catalog <video-components>/catalog.json --shot-index <video-components>/shot-cards-index.json --stage plan --json
+node scripts/component-gate.mjs check --mode legacy-knowledge --manifest ./my-video/storyboard-manifest.json --stage plan --catalog ./assets/mechanisms/catalog.json --json
+node scripts/component-gate.mjs check --mode legacy-knowledge --manifest ./my-video/storyboard-manifest.json --stage keyframes --catalog ./assets/mechanisms/catalog.json --json
 
-# 5. 关键帧抽帧清单、SHA-256 校验与 FFmpeg 审片网格图
+# 5. 参考片 L0 离线深看拆片与关键帧抽帧核验
+node scripts/flywheel-digest.mjs --source-adapter direct-input --file ./sample-12s.mp4 --out-dir ./fw-out --json
 node scripts/keyframe-manifest.mjs plan --manifest ./my-video/storyboard-manifest.json --out ./my-video/keyframes-manifest.json --include-seams --json
 node scripts/keyframe-manifest.mjs verify --kf ./my-video/keyframes-manifest.json --json
 node scripts/keyframe-manifest.mjs sheet --video ./my-video/preview.mp4 --kf ./my-video/keyframes-manifest.json --out ./my-video/contact-sheet.png --json

@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "version": "0.2.0",
+  "generatedAt": "2026-12-16",
+  "trustedCatalogs": [
+    {
+      "id": "dcs-builtin-mechanisms-12",
+      "kind": "builtin-12",
+      "version": "1.0.0",
+      "itemCount": 12,
+      "canonicalSha256": "652de5a8b066f5eb92000fc802a23c3dde5092109e689f27853549916afef400",
+      "allowedModes": [
+        "legacy-knowledge"
+      ]
+    },
+    {
+      "id": "dsbot-hive-video-components-42",
+      "kind": "official-42",
+      "version": "0.5.0",
+      "itemCount": 42,
+      "canonicalSha256": "bda2e020742e1b7603a26f58522089b1ffbf93c542ba93858bbcdde41bf834b6",
+      "allowedModes": [
+        "product-ab-roll",
+        "legacy-knowledge"
+      ]
+    }
+  ],
+  "trustedShotIndexes": [
+    {
+      "id": "dsbot-hive-shot-cards-157",
+      "kind": "official-157",
+      "version": "1.0.0",
+      "itemCount": 157,
+      "canonicalSha256": "84edca7697b202d6a587caa9308ea9f35a25cbaa6371ff7b77979388045a6b52",
+      "allowedModes": [
+        "product-ab-roll",
+        "legacy-knowledge"
+      ]
+    }
+  ]
+}

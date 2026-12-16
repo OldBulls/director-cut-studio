@@ -5,11 +5,17 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { EXEMPT_CANDIDATE_ROUTES, VALID_VISUAL_ROUTES, runComponentGate } from '../scripts/component-gate.mjs';
+import {
+  EXEMPT_CANDIDATE_ROUTES,
+  VALID_VISUAL_ROUTES,
+  runComponentGate,
+  validateCatalogEntryCompliance,
+} from '../scripts/component-gate.mjs';
 import { sha256File } from '../scripts/lib/fs-safe.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SCRIPT = path.join(ROOT, 'scripts', 'component-gate.mjs');
+const BUILTIN_CATALOG = path.join(ROOT, 'assets', 'mechanisms', 'catalog.json');
 
 // 最小合法 1x1 PNG 二进制（仅用于临时测试目录）
 const TINY_PNG = Buffer.from(
@@ -97,7 +103,7 @@ function makeSegment(id, scriptId, startS, endS, chosenId, kfRel = '', kfSha = '
         id: others[1] || 'alt-b',
         name: '备选二',
         source: 'builtin-catalog',
-        license: 'Apache-2.0',
+        license: 'MIT',
         decision: 'rejected',
         reason: '视觉信息密度过高，竖屏小窗下易导致阅读负担',
       },
@@ -109,9 +115,6 @@ function makeSegment(id, scriptId, startS, endS, chosenId, kfRel = '', kfSha = '
 test('component-gate: plan 与 keyframes 两阶段配合机制目录全绿，且如实区分人工审看状态', (t) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dcs-gate-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
-
-  const catPath = path.join(tmp, 'catalog.json');
-  fs.writeFileSync(catPath, JSON.stringify(makeCatalog(), null, 2), 'utf8');
 
   const kfDir = path.join(tmp, 'keyframes');
   fs.mkdirSync(kfDir, { recursive: true });
@@ -138,11 +141,21 @@ test('component-gate: plan 与 keyframes 两阶段配合机制目录全绿，且
   const mPath = path.join(tmp, 'storyboard-manifest.json');
   fs.writeFileSync(mPath, JSON.stringify(manifest, null, 2), 'utf8');
 
-  const planRes = runComponentGate({ manifestPath: mPath, stage: 'plan', catalogPath: catPath });
+  const planRes = runComponentGate({
+    manifestPath: mPath,
+    stage: 'plan',
+    mode: 'legacy-knowledge',
+    catalogPath: BUILTIN_CATALOG,
+  });
   assert.equal(planRes.ok, true, JSON.stringify(planRes.errors));
   assert.equal(planRes.summary.scriptCoverageRatio, 1);
 
-  const kfRes = runComponentGate({ manifestPath: mPath, stage: 'keyframes', catalogPath: catPath });
+  const kfRes = runComponentGate({
+    manifestPath: mPath,
+    stage: 'keyframes',
+    mode: 'legacy-knowledge',
+    catalogPath: BUILTIN_CATALOG,
+  });
   assert.equal(kfRes.ok, true, JSON.stringify(kfRes.errors));
   assert.equal(kfRes.technical_passed, true);
   assert.equal(kfRes.human_reviewed_all, false);
@@ -153,8 +166,10 @@ test('component-gate: 硬拦截缺口播覆盖、不足 3 候选、敷衍理由�
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dcs-gate-bad-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
-  const catPath = path.join(tmp, 'catalog.json');
-  fs.writeFileSync(catPath, JSON.stringify(makeCatalog(), null, 2), 'utf8');
+  const dirtyItem = makeCatalog().mechanisms.find((m) => m.id === 'blocked-nc-widget');
+  const pureRes = validateCatalogEntryCompliance(dirtyItem, 'SEG01', { allowCommercialOnly: true });
+  assert.equal(pureRes.ok, false);
+  assert.ok(pureRes.errors.some((e) => e.code === 'CATALOG_LICENSE_BLOCKED'));
 
   const kfDir = path.join(tmp, 'keyframes');
   fs.mkdirSync(kfDir, { recursive: true });
@@ -198,7 +213,12 @@ test('component-gate: 硬拦截缺口播覆盖、不足 3 候选、敷衍理由�
   const mPath = path.join(tmp, 'bad.json');
   fs.writeFileSync(mPath, JSON.stringify(manifest, null, 2), 'utf8');
 
-  const res = runComponentGate({ manifestPath: mPath, stage: 'keyframes', catalogPath: catPath });
+  const res = runComponentGate({
+    manifestPath: mPath,
+    stage: 'keyframes',
+    mode: 'legacy-knowledge',
+    catalogPath: BUILTIN_CATALOG,
+  });
   assert.equal(res.ok, false);
   assert.equal(res.exitCode, 1);
   const codes = new Set(res.errors.map((e) => e.code));
@@ -207,7 +227,7 @@ test('component-gate: 硬拦截缺口播覆盖、不足 3 候选、敷衍理由�
   assert.ok(codes.has('CANDIDATES_LT_3'));
   assert.ok(codes.has('CANDIDATE_WEAK_REASON'));
   assert.ok(codes.has('LICENSE_BLOCKED'));
-  assert.ok(codes.has('CATALOG_LICENSE_BLOCKED'));
+  assert.ok(codes.has('MECHANISM_NOT_IN_CATALOG'));
   assert.ok(codes.has('MECHANISM_CONSECUTIVE_REPEAT'));
   assert.ok(codes.has('KEYFRAME_INVALID_IMAGE'));
   assert.ok(codes.has('KEYFRAME_SHA256_MISMATCH'));
@@ -226,20 +246,28 @@ test('component-gate: CLI 正确返回退出码 0 / 1 / 2', (t) => {
     'utf8'
   );
 
-  const okProc = spawnSync(process.execPath, [SCRIPT, 'check', '--manifest', mPath, '--stage', 'plan', '--json'], {
-    encoding: 'utf8',
-    windowsHide: true,
-  });
+  const okProc = spawnSync(
+    process.execPath,
+    [SCRIPT, 'check', '--mode', 'legacy-knowledge', '--catalog', BUILTIN_CATALOG, '--manifest', mPath, '--stage', 'plan', '--json'],
+    {
+      encoding: 'utf8',
+      windowsHide: true,
+    }
+  );
   assert.equal(okProc.status, 0, okProc.stdout);
 
-  const badStage = spawnSync(process.execPath, [SCRIPT, 'check', '--manifest', mPath, '--stage', 'invalid', '--json'], {
-    encoding: 'utf8',
-    windowsHide: true,
-  });
+  const badStage = spawnSync(
+    process.execPath,
+    [SCRIPT, 'check', '--mode', 'legacy-knowledge', '--catalog', BUILTIN_CATALOG, '--manifest', mPath, '--stage', 'invalid', '--json'],
+    {
+      encoding: 'utf8',
+      windowsHide: true,
+    }
+  );
   assert.equal(badStage.status, 2);
 });
 
-test('component-gate: 严格对齐 6 类标准 visual_route 枚举、非参数化路由豁免、非法/空路由退出码 1 及 4 套结构模板契约', (t) => {
+test('component-gate: 严格对齐 6 类标准 visual_route 枚举、非参数化路由豁免、非法/空路由退出码 1 及 5 套结构模板契约', (t) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dcs-gate-routes-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
@@ -289,7 +317,12 @@ test('component-gate: 严格对齐 6 类标准 visual_route 枚举、非参数�
   ];
   const okSixPath = path.join(tmp, 'six-routes.json');
   fs.writeFileSync(okSixPath, JSON.stringify({ schemaVersion: 1, segments: allSixSegments }, null, 2), 'utf8');
-  const okSixRes = runComponentGate({ manifestPath: okSixPath, stage: 'plan' });
+  const okSixRes = runComponentGate({
+    manifestPath: okSixPath,
+    stage: 'plan',
+    mode: 'legacy-knowledge',
+    catalogPath: BUILTIN_CATALOG,
+  });
   assert.equal(okSixRes.ok, true, JSON.stringify(okSixRes.errors));
   assert.equal(okSixRes.exitCode, 0);
   assert.equal(EXEMPT_CANDIDATE_ROUTES.size, 5);
@@ -313,7 +346,12 @@ test('component-gate: 严格对齐 6 类标准 visual_route 枚举、非参数�
     }),
     'utf8'
   );
-  const noCandRes = runComponentGate({ manifestPath: noCandParamPath, stage: 'plan' });
+  const noCandRes = runComponentGate({
+    manifestPath: noCandParamPath,
+    stage: 'plan',
+    mode: 'legacy-knowledge',
+    catalogPath: BUILTIN_CATALOG,
+  });
   assert.equal(noCandRes.ok, false);
   assert.equal(noCandRes.exitCode, 1);
   assert.ok(noCandRes.errors.some((e) => e.code === 'CANDIDATES_LT_3'));
@@ -330,10 +368,14 @@ test('component-gate: 严格对齐 6 类标准 visual_route 枚举、非参数�
     };
     const badPath = path.join(tmp, `bad-route-${idx}.json`);
     fs.writeFileSync(badPath, JSON.stringify({ schemaVersion: 1, segments: [seg] }, null, 2), 'utf8');
-    const proc = spawnSync(process.execPath, [SCRIPT, 'check', '--manifest', badPath, '--stage', 'plan', '--json'], {
-      encoding: 'utf8',
-      windowsHide: true,
-    });
+    const proc = spawnSync(
+      process.execPath,
+      [SCRIPT, 'check', '--mode', 'legacy-knowledge', '--catalog', BUILTIN_CATALOG, '--manifest', badPath, '--stage', 'plan', '--json'],
+      {
+        encoding: 'utf8',
+        windowsHide: true,
+      }
+    );
     assert.equal(proc.status, 1, `路由 ${String(badRoute)} 应以退出码 1 阻断，实际 status=${proc.status}`);
     const parsed = JSON.parse(proc.stdout);
     assert.equal(parsed.ok, false);
@@ -343,13 +385,14 @@ test('component-gate: 严格对齐 6 类标准 visual_route 枚举、非参数�
     );
   }
 
-  // 4) 加载 assets/structures/*.json 全部 4 套结构模板，断言可解析且 allowedRoutes 100% 属于 6 类合法枚举
+  // 4) 加载 assets/structures/*.json 全部 5 套结构模板，断言可解析且 allowedRoutes 100% 属于 6 类合法枚举
   const structDir = path.join(ROOT, 'assets', 'structures');
   const structFiles = fs.readdirSync(structDir).filter((f) => f.endsWith('.json')).sort();
   assert.deepEqual(structFiles, [
     'conflict-ledger-60s.json',
     'live-proof-walkthrough-3m.json',
     'myth-vs-truth-split.json',
+    'product-value-ab-roll.json',
     'tier-benchmark-rank.json',
   ]);
   for (const fname of structFiles) {

@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "director-cut-studio CraftAnatomy 14-Dimension Schema (v1)",
+  "type": "object",
+  "required": [
+    "version",
+    "D01_hook_mechanism",
+    "D02_narrative_arc",
+    "D03_ab_roll_ratio",
+    "D04_cut_cadence",
+    "D05_focal_hierarchy",
+    "D06_camera_and_zoom_language",
+    "D07_spatial_handoff",
+    "D08_text_layering_and_readability",
+    "D09_safe_zone_discipline",
+    "D10_color_and_contrast_system",
+    "D11_audio_loudness_and_pauses",
+    "D12_sfx_and_bgm_restraint",
+    "D13_proof_credibility_pattern",
+    "D14_adaptation_transfer_notes"
+  ],
+  "properties": {
+    "version": { "type": "string", "const": "1.0" },
+    "D01_hook_mechanism": { "type": "string", "minLength": 4 },
+    "D02_narrative_arc": { "type": "string", "minLength": 4 },
+    "D03_ab_roll_ratio": { "type": "string", "minLength": 4 },
+    "D04_cut_cadence": { "type": "string", "minLength": 4 },
+    "D05_focal_hierarchy": { "type": "string", "minLength": 4 },
+    "D06_camera_and_zoom_language": { "type": "string", "minLength": 4 },
+    "D07_spatial_handoff": { "type": "string", "minLength": 4 },
+    "D08_text_layering_and_readability": { "type": "string", "minLength": 4 },
+    "D09_safe_zone_discipline": { "type": "string", "minLength": 4 },
+    "D10_color_and_contrast_system": { "type": "string", "minLength": 4 },
+    "D11_audio_loudness_and_pauses": { "type": "string", "minLength": 4 },
+    "D12_sfx_and_bgm_restraint": { "type": "string", "minLength": 4 },
+    "D13_proof_credibility_pattern": { "type": "string", "minLength": 4 },
+    "D14_adaptation_transfer_notes": { "type": "string", "minLength": 6 }
+  }
+}

@@ -17,11 +17,12 @@
 
 ### 首批内置资产一览
 
-- **4 套叙事结构（L1）**：
+- **5 套叙事结构（L1）**：
   1. `conflict-ledger-60s`（冲突账单反杀 60 秒：零秒账单暴击 → 三档递进算账 → 单一机制破局 → 结论轻互动，适合竖屏痛点口播）；
   2. `live-proof-walkthrough-3m`（深度实机验真 3 分钟：真实案头困局 → 一屏原理定锚 → 多轮实机硬证据 → 边界风控防线 → 三点复盘，适合横屏实测教学）；
   3. `myth-vs-truth-split`（误区拆穿双态对照：直击高频误区 → 拆解失灵根因 → 新路径同题实测 → 一屏可截图口诀）；
-  4. `tier-benchmark-rank`（多维横评排位榜：立标尺亮空榜 → 逐席实测落位 → 首推方案深拆 → 按人群对号入座）。
+  4. `tier-benchmark-rank`（多维横评排位榜：立标尺亮空榜 → 逐席实测落位 → 首推方案深拆 → 按人群对号入座）；
+  5. `product-value-ab-roll`（通用产品口播七拍 A/B-Roll：痛点钩子 → 现状成本 → 替代失灵 → 能力转折 → 实证硬核 → 核心差异 → 低门槛行动，详见 `references/08`）。
 - **4 套去品牌原创皮肤（L3）**：
   1. `obsidian-terminal`（曜石极客终端：深碳黑 + 冷青代码高亮）；
   2. `warm-editorial`（温润纪实卡片：柔和暖米白 + 深炭墨字 + 琥珀棕重点）；
@@ -39,16 +40,14 @@
    - **竖屏 `9:16`（抖音/视频号/小红书视频）**：单行字幕 `≤ 14` 字无尾标点；遵循 `20:9` 裁切与交互避让安全区（顶留 `≥ 130px`、底留 `≥ 380px`、右侧留出点赞评论图标避让带）；
    - **横屏 `16:9`（B 站/YouTube）**：单行字幕 `≤ 20` 字无尾标点；核心图文避开右下角时长角标区（`420×220`）并尽量收在中央 `4:3` 网格可见安全区内；
    - **全平台纯净铁律**：**严禁在画内绘制底部/顶部播放进度条或常驻章节黑框**；所有章节切点同步生成独立的 `native-chapters.json`（第 1 段必须从 `0` 秒开始）。
-4. **逐段核对 6 类标准路由并选 L2 机制过门禁**：L1 结构的 `allowedRoutes` 与分镜 `visual_route` 统一采用 `parametric-code / real_capture / official_evidence / sourced_chart / real_footage / optional_gen_media` 六值枚举；对 `parametric-code` 段结合 `visible_action` 检索比较 Top-3 候选，遵守同机制连续不超过 2 段、总占比不超过 `45%` 的多样性约束，执行 `component-gate.mjs check --stage plan` 验证通过。
+4. **逐段核对 6 类标准路由并选 L2 机制过门禁**：L1 结构的 `allowedRoutes` 与分镜 `visual_route` 统一采用 `parametric-code / real_capture / official_evidence / sourced_chart / real_footage / optional_gen_media` 六值枚举；对 `parametric-code` 段结合 `visible_action` 检索比较 Top-3 候选，遵守同机制连续不超过 2 段、总占比不超过 `45%` 的多样性约束；产品项目跑默认 `product-ab-roll` 模式（官方 42 目录 + 157 镜头卡 + `--product-brief`），纯知识项目跑 `--mode legacy-knowledge --catalog assets/mechanisms/catalog.json`。
 
-## 3. 「重点成片 → 自有模板」三步脱敏提纯闭环
+## 3. 「重点成片 → 需求沉淀」与官方白名单边界
 
-当某期定制视频完播率、互动率表现突出，或创作者明确指示「把这个新镜头 / 这期结构沉淀成模板」时：
+当某期定制视频完播率、互动率表现突出，或创作者明确指示「把这段新镜头思路记录下来供后续人工研发标准化组件」时：
 
-1. **单期隔离孵化**：日常为单期视频新写的定制场景代码先放在该项目 `src/scenes/` 下，不直接混入全局机制目录。
-2. **业务数据脱敏与参数抽离**：
-   - 将当期具体业务名称、客户案例、价格数字、真实截图路径全部剥离，抽象为带类型、`maxChars` 与中性示例的 `inputs` 参数表；
-   - 将硬编码色值替换为读取 `skinTokens`（`surface`、`textPrimary`、`accentPrimary`、`statusSafe/statusDanger`），确保换肤即用。
-3. **合规溯源登记与门禁复验**：
-   - 在项目或团队自定义 `custom-catalog.json` 中补齐条目，明确填写商业友好 `license`（如 `"MIT"`）与 `provenance`（确认 `containsThirdPartyMedia: false`，无受限字体、无非商用片段、无他人品牌水印）；
-   - 跑通 `component-gate.mjs check` 与 `project-ctl.mjs verify-boundary` 双重校验后正式入库，下一期即可作为高优先级新候选参与动态轮换。
+1. **单期隔离孵化**：日常为单期视频编写的工程文件放在该项目 `src/scenes/` 下，绝不篡改全局官方目录或绕过哈希白名单。
+2. **业务数据脱敏与参数抽象**：
+   - 剥离当期具体业务名称、客户案例、价格数字与真实截图，整理出 `inputs` 参数契约与 `skinTokens` 适配要点，并登记至团队人工组件研发需求池；
+   - Phase 1 不开放 `--extra-catalog`、`custom-authored` 直通或未审计本地自动入库，所有参与 `component-gate.mjs` 放行的组件与镜头卡均须来自经 `assets/official-catalog-hashes.json` Canonical JSON SHA-256 验真的官方静态目录。
+3. **合规溯源核验**：每次交付前继续运行 `project-ctl.mjs verify-boundary`，确保导出目录零私钥、零真实用户绝对路径、零内部软链、零受限字体文件。

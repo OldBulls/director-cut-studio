@@ -14,9 +14,77 @@ import {
   lockProjectStyle,
   verifyProjectBoundary,
 } from '../scripts/project-ctl.mjs';
+import { planKeyframes } from '../scripts/keyframe-manifest.mjs';
+import { sha256File } from '../scripts/lib/fs-safe.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SCRIPT = path.join(ROOT, 'scripts', 'project-ctl.mjs');
+
+const TINY_PNG = Buffer.from(
+  '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082',
+  'hex'
+);
+
+function writeValidLegacyPlanAndKf(projDir) {
+  const evPlan = path.join(projDir, 'storyboard.json');
+  const evKf = path.join(projDir, 'kf.json');
+  const kfImgDir = path.join(projDir, 'keyframes');
+  fs.mkdirSync(kfImgDir, { recursive: true });
+  const kfPng = path.join(kfImgDir, 'SEG01-mid.png');
+  fs.writeFileSync(kfPng, TINY_PNG);
+  const imgSha = sha256File(kfPng);
+
+  const manifest = {
+    schemaVersion: 1,
+    project_id: 'legacy-proj',
+    audio_master: {
+      duration_sec: 5,
+      script_segments: [{ id: 'S01', start_s: 0, end_s: 5, text: '先看真实耗时对比，差距一目了然。' }],
+    },
+    segments: [
+      {
+        id: 'SEG01',
+        script_segment_id: 'S01',
+        start_s: 0,
+        end_s: 5,
+        visual_route: 'parametric-code',
+        visible_action: '两列成本数字滚动落定并高亮差额倍率',
+        selected_mechanism_id: 'metric-ledger-roll',
+        candidates: [
+          {
+            id: 'metric-ledger-roll',
+            name: '账单滚数差额卡',
+            source: 'builtin-catalog',
+            license: 'MIT',
+            decision: 'selected',
+            reason: '同步呈现两列耗时数字滚动落定与差额倍率',
+          },
+          {
+            id: 'dual-state-compare',
+            name: '双态并排对比板',
+            source: 'builtin-catalog',
+            license: 'MIT',
+            decision: 'rejected',
+            reason: '偏向定性对比，对单句数字滚动冲击较弱',
+          },
+          {
+            id: 'verdict-pill-banner',
+            name: '结论胶囊条',
+            source: 'builtin-catalog',
+            license: 'MIT',
+            decision: 'rejected',
+            reason: '只适合收口结论，无法展开账单差额过程',
+          },
+        ],
+        keyframe: { path: 'keyframes/SEG01-mid.png', sha256: imgSha, human_reviewed: false },
+      },
+    ],
+  };
+  fs.writeFileSync(evPlan, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
+  const planned = planKeyframes({ manifestPath: evPlan, outPath: evKf, includeSeams: false });
+  assert.equal(planned.ok, true);
+  return { evPlan, evKf };
+}
 
 test('project-ctl: 诚实状态机完整推进链 + technical_passed/human_approved 分离 + 禁止 published', (t) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dcs-proj-'));
@@ -49,14 +117,13 @@ test('project-ctl: 诚实状态机完整推进链 + technical_passed/human_appro
 
   // 创建各阶段证据文件并依序推进
   const evBreakdown = path.join(projDir, 'breakdown.json');
-  const evPlan = path.join(projDir, 'storyboard.json');
-  const evKf = path.join(projDir, 'kf.json');
   const evRender = path.join(projDir, 'preview.txt');
   const evAudio = path.join(projDir, 'audio-qa.json');
   const evDraft = path.join(projDir, 'draft-manifest.json');
-  for (const f of [evBreakdown, evPlan, evKf, evRender, evAudio, evDraft]) {
+  for (const f of [evBreakdown, evRender, evAudio, evDraft]) {
     fs.writeFileSync(f, '{"ok":true}\n', 'utf8');
   }
+  const { evPlan, evKf } = writeValidLegacyPlanAndKf(projDir);
 
   assert.equal(advanceProjectStage({ dir: projDir, to: 'breakdown', evidence: evBreakdown }).ok, true);
 
@@ -207,14 +274,13 @@ test('project-ctl: Express 显式直出授权可推进技术门禁，绝不伪�
 
   const scriptDoc = path.join(projDir, 'locked-script.md');
   const evBreakdown = path.join(projDir, 'breakdown.json');
-  const evPlan = path.join(projDir, 'storyboard.json');
-  const evKf = path.join(projDir, 'kf.json');
   const evRender = path.join(projDir, 'render.json');
   const evAudio = path.join(projDir, 'audio-qa.json');
   const evDraft = path.join(projDir, 'draft-manifest.json');
-  for (const f of [scriptDoc, evBreakdown, evPlan, evKf, evRender, evAudio, evDraft]) {
+  for (const f of [scriptDoc, evBreakdown, evRender, evAudio, evDraft]) {
     fs.writeFileSync(f, '{"ok":true}\n', 'utf8');
   }
+  const { evPlan, evKf } = writeValidLegacyPlanAndKf(projDir);
 
   assert.equal(advanceProjectStage({ dir: projDir, to: 'breakdown', evidence: evBreakdown }).ok, true);
   lockProjectStyle({ dir: projDir, structureId: 'conflict-ledger-60s', skinId: 'alert-ledger' });
@@ -342,13 +408,14 @@ test('project-ctl: Flagship 精品档一律拦截直出授权（含 CLI 子命�
   const flagDir = path.join(tmp, 'flagship-01');
 
   initProject({ dir: flagDir, title: 'Flagship 深度演示片', tier: 'flagship', engine: 'remotion' });
-  for (const name of ['breakdown.json', 'storyboard.json', 'kf.json', 'render.json']) {
+  for (const name of ['breakdown.json', 'render.json']) {
     fs.writeFileSync(path.join(flagDir, name), '{"ok":true}\n', 'utf8');
   }
+  writeValidLegacyPlanAndKf(flagDir);
   advanceProjectStage({ dir: flagDir, to: 'breakdown', evidence: path.join(flagDir, 'breakdown.json') });
   lockProjectStyle({ dir: flagDir, structureId: 'live-proof-walkthrough-3m', skinId: 'obsidian-terminal' });
-  advanceProjectStage({ dir: flagDir, to: 'plan', evidence: path.join(flagDir, 'storyboard.json') });
-  advanceProjectStage({ dir: flagDir, to: 'keyframes', evidence: path.join(flagDir, 'kf.json') });
+  assert.equal(advanceProjectStage({ dir: flagDir, to: 'plan', evidence: path.join(flagDir, 'storyboard.json') }).ok, true);
+  assert.equal(advanceProjectStage({ dir: flagDir, to: 'keyframes', evidence: path.join(flagDir, 'kf.json') }).ok, true);
 
   // 1) Flagship 调用 authorizeDirectRender 必须被拒
   const flagAuth = authorizeDirectRender({
@@ -438,13 +505,14 @@ test('project-ctl: Flagship 精品档一律拦截直出授权（含 CLI 子命�
   // 5) Express 通过 advance --express-direct 内联授权推进 render（且缺 evidence 失败时零落盘污染）
   const expInlineDir = path.join(tmp, 'exp-inline-01');
   initProject({ dir: expInlineDir, title: 'Express 内联直出校验', tier: 'express' });
-  for (const name of ['breakdown.json', 'storyboard.json', 'kf.json', 'render.json']) {
+  for (const name of ['breakdown.json', 'render.json']) {
     fs.writeFileSync(path.join(expInlineDir, name), '{"ok":true}\n', 'utf8');
   }
+  writeValidLegacyPlanAndKf(expInlineDir);
   advanceProjectStage({ dir: expInlineDir, to: 'breakdown', evidence: path.join(expInlineDir, 'breakdown.json') });
   lockProjectStyle({ dir: expInlineDir, structureId: 'conflict-ledger-60s', skinId: 'warm-editorial' });
-  advanceProjectStage({ dir: expInlineDir, to: 'plan', evidence: path.join(expInlineDir, 'storyboard.json') });
-  advanceProjectStage({ dir: expInlineDir, to: 'keyframes', evidence: path.join(expInlineDir, 'kf.json') });
+  assert.equal(advanceProjectStage({ dir: expInlineDir, to: 'plan', evidence: path.join(expInlineDir, 'storyboard.json') }).ok, true);
+  assert.equal(advanceProjectStage({ dir: expInlineDir, to: 'keyframes', evidence: path.join(expInlineDir, 'kf.json') }).ok, true);
 
   const inlineMissingEv = advanceProjectStage({
     dir: expInlineDir,

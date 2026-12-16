@@ -22,8 +22,9 @@
 - **防审美疲劳阈值**（对应 `constraints`）：
   - `max_consecutive_same_mechanism`（默认 `≤ 2`）：禁止同一动效机制连续多段机械重复；
   - `max_mechanism_share`（默认 `≤ 0.45`）：单一机制占全片总段数比例不得超标；路线图、总览榜等强结构型画面全片原则上只完整铺开一次。
-- **商业合规许可证白名单**：
-  - 当 `allow_commercial_only: true`（默认开启）时，门禁仅放行明确可商用且无传染风险的许可：`MIT`、`Apache-2.0`、`BSD-2-Clause`、`BSD-3-Clause`、`ISC`、`0BSD`、`Unlicense`、`CC0-1.0`、`SIL-OFL-1.1`（仅字体名引用）；
+- **商业合规许可证白名单与官方哈希校验**：
+  - 当 `allow_commercial_only: true`（默认开启）时，门禁仅放行 `fs-safe.mjs` 精确 7 项商用无传染许可：`MIT`、`Apache-2.0`、`BSD-2-Clause`、`BSD-3-Clause`、`ISC`、`Unlicense`、`CC0-1.0`；并强制核验候选声明的 `license` 与官方目录 1:1 等值（不符报 `LICENSE_LABEL_MISMATCH`）以及 Apache-2.0 署名完整（防剥离报 `APACHE_ATTRIBUTION_TAMPERED`）；
+  - 必填 `--catalog` 须命中 `assets/official-catalog-hashes.json` Canonical JSON SHA-256 白名单；Phase 1 全局关闭 `custom-authored` 直通（报 `CUSTOM_AUTHORED_DISABLED_PHASE1`）；
   - 凡遇到 `PolyForm-NC`、`CC-BY-NC*`、`GPL-*`、`AGPL-*`、`UNKNOWN`、`not-established` 或缺失许可字段的候选与选中项，门禁一律返回退出码 `1` 硬阻断。
 
 ## 3. 实机录屏包装与敏感凭证物理夹断
@@ -42,8 +43,17 @@
 完成场景代码与真实内容关键帧渲染后（严禁用生图模型画概念假图替代工程直出帧），依次执行以下两条命令完成 `keyframes` 门禁：
 
 ```bash
-# 1. 校验口播 100% 覆盖、Top-3 理由、许可白名单，并在 keyframes 阶段核对源码与关键帧文件存在性
+# 1a. 产品口播默认模式（product-ab-roll）：必填官方 42 目录 + 157 索引 + product-brief
 node <skill-dir>/scripts/component-gate.mjs check \
+  --manifest <project-dir>/storyboard-manifest.json \
+  --product-brief <project-dir>/product-brief.json \
+  --catalog <video-components>/catalog.json \
+  --shot-index <video-components>/shot-cards-index.json \
+  --stage keyframes --json
+
+# 1b. 纯知识口播兼容模式（legacy-knowledge）：显式声明 --mode legacy-knowledge + 内置 12 目录
+node <skill-dir>/scripts/component-gate.mjs check \
+  --mode legacy-knowledge \
   --manifest <project-dir>/storyboard-manifest.json \
   --stage keyframes \
   --catalog <skill-dir>/assets/mechanisms/catalog.json --json

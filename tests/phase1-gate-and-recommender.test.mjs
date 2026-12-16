@@ -1,0 +1,1372 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import {
+  BUILTIN_CATALOG_PATH,
+  DCS_SKILL_ROOT,
+  canonicalJsonSha256,
+  resolveOfficialVideoAssetPaths,
+} from '../scripts/lib/official-assets.mjs';
+import { sha256File } from '../scripts/lib/fs-safe.mjs';
+import { appendLedgerRecord, readLedgerRecords } from '../scripts/lib/jsonl-ledger.mjs';
+import {
+  buildStoryboardBrief,
+  computeItemCountAndDensity,
+  recommendComponents,
+} from '../scripts/component-recommender.mjs';
+import { runComponentGate, validateCatalogEntryCompliance } from '../scripts/component-gate.mjs';
+import {
+  PROJECT_RECORD_FILE,
+  advanceProjectStage,
+  initProject,
+  lockProjectStyle,
+} from '../scripts/project-ctl.mjs';
+import { planKeyframes } from '../scripts/keyframe-manifest.mjs';
+import {
+  isBlockedIpAddress,
+  resolveNativeBinary,
+  runFlywheelDigest,
+  validateInputUrl,
+  validateResolvedMediaMetadata,
+} from '../scripts/flywheel-digest.mjs';
+import { validateBreakdownFile } from '../scripts/ref-breakdown.mjs';
+
+const ROOT = DCS_SKILL_ROOT;
+const GATE_SCRIPT = path.join(ROOT, 'scripts', 'component-gate.mjs');
+const CALIBRATION_PATH = path.join(ROOT, 'tests', 'fixtures', 'calibration-set-v1.json');
+
+const TINY_PNG = Buffer.from(
+  '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082',
+  'hex'
+);
+
+const ATTR_SHOTCRAFT = 'Copyright 2026 Wei Yihao';
+const ATTR_CAPTURE_CAM =
+  'Copyright 2026 Wei Yihao (Apache-2.0) + Copyright (c) 2026 牧之远见（JasperMZ-Zcy）(MIT)';
+
+function findOfficialVcDir() {
+  const candidates = [
+    process.env.HIVE_VC,
+    process.env.DCS_VIDEO_COMPONENTS_DIR,
+    resolveOfficialVideoAssetPaths().baseDir,
+  ].filter(Boolean);
+  for (const dir of candidates) {
+    const abs = path.resolve(dir);
+    if (
+      fs.existsSync(path.join(abs, 'catalog.json')) &&
+      fs.existsSync(path.join(abs, 'shot-cards-index.json'))
+    ) {
+      return abs;
+    }
+  }
+  return '';
+}
+
+function writeJson(filePath, obj) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, JSON.stringify(obj, null, 2) + '\n', 'utf8');
+}
+
+function buildDefuddleFixturesInDir(baseDir) {
+  const proofsDir = path.join(baseDir, 'proofs');
+  fs.mkdirSync(proofsDir, { recursive: true });
+  const beforePng = path.join(proofsDir, 'before-raw.png');
+  const afterPng = path.join(proofsDir, 'after-clean.png');
+  const capturePng = path.join(proofsDir, 'cli-capture.png');
+  fs.writeFileSync(beforePng, TINY_PNG);
+  fs.writeFileSync(afterPng, TINY_PNG);
+  fs.writeFileSync(capturePng, TINY_PNG);
+
+  const beforeSha = sha256File(beforePng);
+  const afterSha = sha256File(afterPng);
+  const captureSha = sha256File(capturePng);
+
+  const brief = {
+    schemaVersion: 1,
+    product: {
+      id: 'defuddle-cli',
+      name: 'Defuddle 离线正文抽取工具',
+      category: '本地知识整理 CLI',
+      one_line_value: '把杂乱网页离线抽取为结构干净的 Markdown 文档，零云端中转',
+    },
+    audience_and_scene: {
+      primary_audience: '日常收集网页长文进入本地知识库的创作者与研发人员',
+      trigger_scene: '复制网页长文时总夹杂侧边栏、广告卡片与断行乱码',
+    },
+    pain_and_cost: {
+      pain_summary: '每次手动删广告栏、修标题层级耗费数分钟，整理批量资料极易中断思路',
+      cost_claim_id: 'C-COST-01',
+      cost_evidence: {
+        metric_statement: '10 篇技术长文手工清理平均耗时 25 分钟，占资料整理总耗时 42%',
+        methodology_or_source: '在 10 篇公开技术文档样本上用秒表实测手工复制清洗耗时统计',
+        proof_type: 'formula_estimate',
+        formula_note: '10 篇 × 2.5 分钟手工清洗 = 25 分钟，对照离线单命令批处理耗时',
+        media_type: 'text',
+      },
+    },
+    existing_alternatives: [
+      {
+        approach: '浏览器全选复制粘贴',
+        structural_flaw: '导航栏与隐藏元素一并带入正文，二次清理成本高',
+      },
+      {
+        approach: '云端剪藏网页服务',
+        structural_flaw: '需上传正文至远端且无法直接接入离线批处理脚本',
+      },
+    ],
+    capability_and_proofs: [
+      {
+        claim_id: 'C-PROOF-01',
+        capability_statement: '一键对比抽取前后页面，导航杂讯全部剔除且保留代码块',
+        proof: {
+          proof_type: 'before_after_screenshot',
+          before_asset_rel_path: 'proofs/before-raw.png',
+          after_asset_rel_path: 'proofs/after-clean.png',
+          before_sha256: beforeSha,
+          after_sha256: afterSha,
+          media_type: 'image',
+          observable_outcome: '左图满屏侧边栏广告，右图只剩标准标题与代码块正文',
+        },
+      },
+      {
+        claim_id: 'C-PROOF-02',
+        capability_statement: '终端实机局部推近可验证纯离线执行并返回干净 Markdown 文件',
+        proof: {
+          proof_type: 'real_capture',
+          asset_rel_path: 'proofs/cli-capture.png',
+          sha256: captureSha,
+          media_type: 'image',
+          observable_outcome: '单条命令一秒内完成解析并写入规范 Markdown 文件',
+        },
+      },
+      {
+        claim_id: 'C-PROOF-03',
+        capability_statement: '开源 MIT 许可无厂商锁定，输出纯文本可任意迁移',
+        proof: {
+          proof_type: 'official_spec',
+          source_ref: 'LICENSE-MIT-SPEC-v1',
+          quote_excerpt: 'Permission is hereby granted, free of charge, to use and redistribute output locally.',
+          media_type: 'document',
+          observable_outcome: '开源条款确认零绑定且可商用复用',
+        },
+      },
+    ],
+    why_this_product: {
+      core_differentiator: '纯本地确定性解析引擎，不烧大模型额度且零网络依赖',
+      switching_or_fallback_guarantee: '输出标准纯文本 Markdown，随时可用任意编辑器打开并无缝回退',
+    },
+    cta: {
+      single_action: '收藏这条本地命令卡片，下次整理长文直接离线试跑一篇',
+      hold_min_sec: 1.5,
+    },
+    production_prefs: {
+      host_mode: 'voice_anchor_stage',
+      platform: 'douyin',
+      aspect_ratio: '9:16',
+      target_duration_sec: 60,
+      render_engine_pref: 'remotion',
+      preferred_skin_id: 'clean-product-glass',
+    },
+  };
+
+  const timeline8 = {
+    schemaVersion: 1,
+    total_duration_sec: 60,
+    script_segments: [
+      {
+        id: 'S01',
+        start_s: 0,
+        end_s: 6,
+        text: '每次复制网页长文都带出一堆侧边栏。',
+      },
+      {
+        id: 'S02',
+        start_s: 6,
+        end_s: 14,
+        text: '实测整理十篇长文手工清理要花二十五分钟。',
+        claim_ref: 'C-COST-01',
+        trigger_word: '二十五分钟',
+      },
+      {
+        id: 'S03',
+        start_s: 14,
+        end_s: 21,
+        text: '常见旧方案总有三个绕不开的短板。',
+        bullet_items: ['夹带侧边导航', '破坏代码块缩进', '依赖云端上传'],
+      },
+      {
+        id: 'S04',
+        start_s: 21,
+        end_s: 28,
+        text: '换成本地命令直接抽取干净正文就完全不同。',
+      },
+      {
+        id: 'S05',
+        start_s: 28,
+        end_s: 36,
+        text: '左右拉杆对比前后页面杂讯彻底清空。',
+        claim_ref: 'C-PROOF-01',
+        trigger_word: '对比前后',
+      },
+      {
+        id: 'S06',
+        start_s: 36,
+        end_s: 45,
+        text: '放大终端实机画面核对四项本地校验指标。',
+        claim_ref: 'C-PROOF-02',
+        trigger_word: '终端实机',
+        bullet_items: ['零广告残留', '标题层级完整', '代码块原样保留', '退出码归零'],
+      },
+      {
+        id: 'S07',
+        start_s: 45,
+        end_s: 54,
+        text: '开源纯文本输出零锁定，换工具也能直接带走。',
+      },
+      {
+        id: 'S08',
+        start_s: 54,
+        end_s: 60,
+        text: '保存这条命令卡片，下篇长文直接离线试跑。',
+      },
+    ],
+  };
+
+  const timeline4 = {
+    schemaVersion: 1,
+    total_duration_sec: 36,
+    script_segments: [
+      { id: 'S01', start_s: 0, end_s: 7, text: '复制网页长文总是带出一堆广告侧边栏。' },
+      { id: 'S02', start_s: 7, end_s: 15, text: '本地单条命令离线抽取干净正文。' },
+      { id: 'S03', start_s: 15, end_s: 29, text: '看实机终端一秒输出完整标题与代码块。', claim_ref: 'C-PROOF-02', trigger_word: '实机终端' },
+      { id: 'S04', start_s: 29, end_s: 36, text: '收藏命令卡片，下次直接本地跑一篇。' },
+    ],
+  };
+
+  const defuddleManifest = {
+    schemaVersion: 1,
+    project_id: 'defuddle-cli',
+    tier: 'express',
+    engine: 'remotion',
+    structure_id: 'product-value-ab-roll',
+    skin_id: 'clean-product-glass',
+    host_mode: 'voice_anchor_stage',
+    platform: 'douyin',
+    aspect_ratio: '9:16',
+    fps: 30,
+    audio_master: {
+      source_path: 'audio/voice-master.wav',
+      duration_sec: 48,
+      script_segments: [
+        { id: 'S01', start_s: 0, end_s: 7, text: '每次复制网页长文总夹带侧边栏和弹窗。' },
+        { id: 'S02', start_s: 7, end_s: 15, text: '十篇长文手工清理耗时二十五分钟白白浪费。' },
+        { id: 'S03', start_s: 15, end_s: 22, text: '直接复制和在线剪藏都绕不开二次清洗。' },
+        { id: 'S04', start_s: 22, end_s: 28, text: '换成离线抽取命令，一步输出标准正文。' },
+        { id: 'S05', start_s: 28, end_s: 35, text: '拉杆对比前后页面，侧边杂讯全部清除。' },
+        { id: 'S06', start_s: 35, end_s: 42, text: '推近终端实机画面，确认离线输出零误差。' },
+        { id: 'S07', start_s: 42, end_s: 48, text: '收藏这条命令卡片，下篇长文直接离线试跑。' },
+      ],
+    },
+    constraints: {
+      max_consecutive_same_mechanism: 2,
+      max_mechanism_share: 0.45,
+      allow_commercial_only: true,
+    },
+    segments: [
+      {
+        id: 'SEG01',
+        script_segment_id: 'S01',
+        start_s: 0,
+        end_s: 7,
+        narrative_beat: 'pain_hook',
+        roll_role: 'a_roll_anchor',
+        pip_state: 'hidden',
+        visual_route: 'parametric-code',
+        visible_action: '痛点疑问分层卡片展开呈现复制网页乱码困局',
+        selected_mechanism_id: 'adapted-p0-1-layered-question-1080',
+        candidates: [
+          {
+            id: 'adapted-p0-1-layered-question-1080',
+            name: '竖屏三层视差问题拆解卡',
+            source: 'official-catalog-42',
+            license: 'MIT',
+            decision: 'selected',
+            reason: '竖屏三层递进抛出痛点问句，开场前三秒迅速锁定目标场景',
+          },
+          {
+            id: 'verdict-pill-banner',
+            name: '结论胶囊条',
+            source: 'official-catalog-42',
+            license: 'MIT',
+            decision: 'rejected',
+            reason: '单条结论胶囊信息层次较浅，适合收口而非开场设问',
+          },
+          {
+            id: 'dual-state-compare',
+            name: '双态并排对比板',
+            source: 'official-catalog-42',
+            license: 'MIT',
+            decision: 'rejected',
+            reason: '开场尚未亮出新方案，直接双栏对比会提前泄底',
+          },
+        ],
+      },
+      {
+        id: 'SEG02',
+        script_segment_id: 'S02',
+        start_s: 7,
+        end_s: 15,
+        narrative_beat: 'status_quo_cost',
+        roll_role: 'b_roll_proof',
+        pip_state: 'hidden',
+        claim_ref: 'C-COST-01',
+        trigger_word: '二十五分钟',
+        proof_binding: brief.pain_and_cost.cost_evidence,
+        visual_route: 'parametric-code',
+        visible_action: '耗时账单数字滚动落定至二十五分钟并标注口径',
+        selected_mechanism_id: 'metric-ledger-roll',
+        candidates: [
+          {
+            id: 'metric-ledger-roll',
+            name: '账单滚数差额卡',
+            source: 'official-catalog-42',
+            license: 'MIT',
+            decision: 'selected',
+            reason: '数字滚动落定配合实测口径注记，直观兑现耗时代价',
+          },
+          {
+            id: 'adapted-p0-5-metric-digit-hero',
+            name: '皮肤化数字滚轮暴击卡',
+            source: 'official-catalog-42',
+            license: 'Apache-2.0',
+            attribution: ATTR_SHOTCRAFT,
+            decision: 'rejected',
+            reason: '偏重单一超大数字冲击，不便于并列展示核算公式',
+          },
+          {
+            id: 'evidence-quote-card',
+            name: '证据引用卡片',
+            source: 'official-catalog-42',
+            license: 'MIT',
+            decision: 'rejected',
+            reason: '适合条款摘录而非数字增长计算过程',
+          },
+        ],
+      },
+      {
+        id: 'SEG03',
+        script_segment_id: 'S03',
+        start_s: 15,
+        end_s: 22,
+        narrative_beat: 'alternatives_fail',
+        roll_role: 'a_roll_anchor',
+        pip_state: 'hidden',
+        visual_route: 'parametric-code',
+        visible_action: '双栏对照两种旧做法的结构性短板与清洗成本',
+        selected_mechanism_id: 'adapted-p0-1-condition-comparison-1080',
+        candidates: [
+          {
+            id: 'adapted-p0-1-condition-comparison-1080',
+            name: '竖屏双栏条件对照卡',
+            source: 'official-catalog-42',
+            license: 'MIT',
+            decision: 'selected',
+            reason: '适配竖屏两栏结构并列展示手工复制与云端剪藏局限',
+          },
+          {
+            id: 'dual-state-compare',
+            name: '双态并排对比板',
+            source: 'official-catalog-42',
+            license: 'MIT',
+            decision: 'rejected',
+            reason: '更偏向旧新对比而非并列剖析两种旧替代方案',
+          },
+          {
+            id: 'verdict-pill-banner',
+            name: '结论胶囊条',
+            source: 'official-catalog-42',
+            license: 'MIT',
+            decision: 'rejected',
+            reason: '单句胶囊承载不下两条结构局限对照说明',
+          },
+        ],
+      },
+      {
+        id: 'SEG04',
+        script_segment_id: 'S04',
+        start_s: 22,
+        end_s: 28,
+        narrative_beat: 'capability_turn',
+        roll_role: 'ab_bridge',
+        pip_state: 'hidden',
+        visual_route: 'parametric-code',
+        visible_action: '列表条目展开移交至离线抽取主画布预告实证',
+        selected_mechanism_id: 'adapted-p0-2-list-to-canvas-flow',
+        candidates: [
+          {
+            id: 'adapted-p0-2-list-to-canvas-flow',
+            name: '皮肤化列表展开画布组件',
+            source: 'official-catalog-42',
+            license: 'MIT',
+            decision: 'selected',
+            reason: '平滑将旧问题条目展开为新机制画布，完成能力转折桥接',
+          },
+          {
+            id: 'adapted-p0-2-focus-handoff-stage',
+            name: '皮肤化有序焦点交棒舞台',
+            source: 'official-catalog-42',
+            license: 'MIT',
+            decision: 'rejected',
+            reason: '偏重多焦点顺序切换，转折桥接感弱于列表展开画布',
+          },
+          {
+            id: 'terminal-command-trace',
+            name: '终端指令实机回显',
+            source: 'official-catalog-42',
+            license: 'MIT',
+            decision: 'rejected',
+            reason: '留给后续实机证据段展示终端输出，此处保持机制概览',
+          },
+        ],
+      },
+      {
+        id: 'SEG05',
+        script_segment_id: 'S05',
+        start_s: 28,
+        end_s: 35,
+        narrative_beat: 'live_proof',
+        roll_role: 'b_roll_proof',
+        pip_state: 'hidden',
+        claim_ref: 'C-PROOF-01',
+        trigger_word: '对比前后',
+        proof_binding: brief.capability_and_proofs[0].proof,
+        visual_route: 'parametric-code',
+        visible_action: '双图滑动拉杆横向扫过展示网页去噪前后真实截图',
+        selected_mechanism_id: 'shotcard:before-after-slider-scrub',
+        candidates: [
+          {
+            id: 'shotcard:before-after-slider-scrub',
+            name: 'before-after-slider-scrub',
+            source: 'official-shot-index-157',
+            license: 'Apache-2.0',
+            attribution: ATTR_SHOTCRAFT,
+            decision: 'selected',
+            reason: '专为双实拍前后截图对比设计，拉杆扫过直观呈现去噪效果',
+          },
+          {
+            id: 'shotcard:theme-switch-moves',
+            name: 'theme-switch-moves',
+            source: 'official-shot-index-157',
+            license: 'Apache-2.0',
+            attribution: ATTR_SHOTCRAFT,
+            decision: 'rejected',
+            reason: '更偏向明暗主题切换，不如拉杆细扫适合长文结构对照',
+          },
+          {
+            id: 'dual-state-compare',
+            name: '双态并排对比板',
+            source: 'official-catalog-42',
+            license: 'MIT',
+            decision: 'rejected',
+            reason: '并排小图不如全幅拉杆清晰展示细节文字与代码块',
+          },
+        ],
+      },
+      {
+        id: 'SEG06',
+        script_segment_id: 'S06',
+        start_s: 35,
+        end_s: 42,
+        narrative_beat: 'live_proof',
+        roll_role: 'b_roll_proof',
+        pip_state: 'hidden',
+        claim_ref: 'C-PROOF-02',
+        trigger_word: '终端实机',
+        proof_binding: brief.capability_and_proofs[1].proof,
+        visual_route: 'parametric-code',
+        visible_action: '高清实机画面局部推近两倍聚焦终端退出码与输出正文',
+        selected_mechanism_id: 'adapted-p0-4-product-capture-cam',
+        candidates: [
+          {
+            id: 'adapted-p0-4-product-capture-cam',
+            name: '高清实机推近与凭证安全裁切通用件',
+            source: 'official-catalog-42',
+            license: 'Apache-2.0',
+            attribution: ATTR_CAPTURE_CAM,
+            decision: 'selected',
+            reason: '支持高清局部推近并保证等效字高可读，专为实机证据设计',
+          },
+          {
+            id: 'interface-spotlight-focus',
+            name: '真实界面聚光推近',
+            source: 'official-catalog-42',
+            license: 'MIT',
+            decision: 'rejected',
+            reason: '缺少内置凭证安全区间裁切契约，优先采用已适配成品组件',
+          },
+          {
+            id: 'terminal-command-trace',
+            name: '终端指令实机回显',
+            source: 'official-catalog-42',
+            license: 'MIT',
+            decision: 'rejected',
+            reason: '本段直接展示真实磁盘截图而非模拟终端文本重绘',
+          },
+        ],
+      },
+      {
+        id: 'SEG07',
+        script_segment_id: 'S07',
+        start_s: 42,
+        end_s: 48,
+        narrative_beat: 'cta',
+        roll_role: 'a_roll_anchor',
+        pip_state: 'hidden',
+        visual_route: 'parametric-code',
+        visible_action: '步骤清单逐项勾选并定格命令卡片便于截图保存',
+        selected_mechanism_id: 'step-checklist-tick',
+        candidates: [
+          {
+            id: 'step-checklist-tick',
+            name: '步骤清单逐条勾选',
+            source: 'official-catalog-42',
+            license: 'MIT',
+            decision: 'selected',
+            reason: '以可截图留存的命令与勾选确认稳定收口，停留超过一点五秒',
+          },
+          {
+            id: 'verdict-pill-banner',
+            name: '结论胶囊条',
+            source: 'official-catalog-42',
+            license: 'MIT',
+            decision: 'rejected',
+            reason: '胶囊信息密度较低，不便展示完整试跑命令要点',
+          },
+          {
+            id: 'evidence-quote-card',
+            name: '证据引用卡片',
+            source: 'official-catalog-42',
+            license: 'MIT',
+            decision: 'rejected',
+            reason: '引用样式适合举证而非结尾低门槛行动指令',
+          },
+        ],
+      },
+    ],
+  };
+
+  return { brief, timeline8, timeline4, defuddleManifest };
+}
+
+export function emitAllPhase1Fixtures(outDir) {
+  const dir = path.resolve(outDir);
+  fs.mkdirSync(dir, { recursive: true });
+
+  // 1) V-02 media fixtures
+  const ffmpegBin = resolveNativeBinary('ffmpeg');
+  const sampleMp4 = path.join(dir, 'sample-12s.mp4');
+  if (ffmpegBin) {
+    const gen = spawnSync(
+      ffmpegBin,
+      [
+        '-nostdin',
+        '-y',
+        '-hide_banner',
+        '-loglevel', 'error',
+        '-f', 'lavfi', '-i', 'testsrc=duration=12:size=640x360:rate=15',
+        '-f', 'lavfi', '-i', 'sine=frequency=440:duration=12',
+        '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
+        '-c:a', 'aac', '-shortest',
+        sampleMp4,
+      ],
+      { encoding: 'utf8', shell: false, windowsHide: true, timeout: 30000 }
+    );
+    if (gen.status !== 0) {
+      throw new Error(`Failed to synthesize sample-12s.mp4: ${gen.stderr}`);
+    }
+  }
+  const oversizeMp4 = path.join(dir, 'oversize-151m.mp4');
+  const fdOver = fs.openSync(oversizeMp4, 'w');
+  try {
+    fs.ftruncateSync(fdOver, 151 * 1024 * 1024);
+  } finally {
+    fs.closeSync(fdOver);
+  }
+  writeJson(path.join(dir, 'redirect-to-private-dump.json'), {
+    id: 'demo-redirect-ssrf',
+    title: 'redirect-probe',
+    webpage_url: 'https://93.184.216.34/watch?v=demo',
+    duration: 24,
+    requested_downloads: [
+      { url: 'https://127.0.0.1/internal-stream.mp4', ext: 'mp4' },
+    ],
+  });
+
+  // 2) V-03 & V-04 defuddle fixtures
+  const { brief, timeline8, timeline4, defuddleManifest } = buildDefuddleFixturesInDir(dir);
+  writeJson(path.join(dir, 'defuddle-brief.json'), brief);
+  writeJson(path.join(dir, 'defuddle-timeline-8seg.json'), timeline8);
+  writeJson(path.join(dir, 'defuddle-timeline-4seg.json'), timeline4);
+  writeJson(path.join(dir, 'defuddle-manifest.json'), defuddleManifest);
+
+  // 3) V-05 legacy-12 & legacy-42
+  const legacy12 = {
+    schemaVersion: 1,
+    project_id: 'legacy-knowledge-12',
+    audio_master: {
+      duration_sec: 10,
+      script_segments: [
+        { id: 'S01', start_s: 0, end_s: 5, text: '先看真实耗时对比账单。' },
+        { id: 'S02', start_s: 5, end_s: 10, text: '再看三步可执行核查清单。' },
+      ],
+    },
+    segments: [
+      {
+        id: 'SEG01',
+        script_segment_id: 'S01',
+        start_s: 0,
+        end_s: 5,
+        visual_route: 'parametric-code',
+        visible_action: '两列成本数字滚动落定并高亮差额倍率',
+        selected_mechanism_id: 'metric-ledger-roll',
+        candidates: [
+          { id: 'metric-ledger-roll', name: '账单滚数差额卡', source: 'builtin-catalog', license: 'MIT', decision: 'selected', reason: '直接承接数字反差与倍率落定节奏' },
+          { id: 'dual-state-compare', name: '双态并排对比板', source: 'builtin-catalog', license: 'MIT', decision: 'rejected', reason: '偏向方案定性对比，数字滚动冲击较弱' },
+          { id: 'verdict-pill-banner', name: '结论胶囊条', source: 'builtin-catalog', license: 'MIT', decision: 'rejected', reason: '仅适合收束金句，无法展示前后两笔账单' },
+        ],
+      },
+      {
+        id: 'SEG02',
+        script_segment_id: 'S02',
+        start_s: 5,
+        end_s: 10,
+        visual_route: 'parametric-code',
+        visible_action: '三步清单逐条展开并勾选完成确认态',
+        selected_mechanism_id: 'step-checklist-tick',
+        candidates: [
+          { id: 'step-checklist-tick', name: '步骤清单逐条勾选', source: 'builtin-catalog', license: 'MIT', decision: 'selected', reason: '按序展开三步清单便于观众截屏留存' },
+          { id: 'list-to-canvas-flow', name: '列表展开为画布', source: 'builtin-catalog', license: 'MIT', decision: 'rejected', reason: '更适合深度长讲解展开子画布，短口播略重' },
+          { id: 'evidence-quote-card', name: '证据引用卡片', source: 'builtin-catalog', license: 'MIT', decision: 'rejected', reason: '单条引文形态难以同时表现三步顺序关系' },
+        ],
+      },
+    ],
+  };
+  writeJson(path.join(dir, 'legacy-12.json'), legacy12);
+
+  const legacy42 = structuredClone(legacy12);
+  legacy42.project_id = 'legacy-knowledge-42';
+  legacy42.segments[0].selected_mechanism_id = 'adapted-p0-1-layered-question-1080';
+  legacy42.segments[0].candidates[0] = {
+    id: 'adapted-p0-1-layered-question-1080',
+    name: '竖屏三层视差问题拆解卡',
+    source: 'official-catalog-42',
+    license: 'MIT',
+    decision: 'selected',
+    reason: '竖屏三层视差递进展开核心问题，适合纯知识开场',
+  };
+  writeJson(path.join(dir, 'legacy-42.json'), legacy42);
+
+  // 4) V-07 fake catalog & fake shot-index
+  writeJson(path.join(dir, 'fake-catalog.json'), {
+    version: '0.0.1-untrusted',
+    mechanisms: [{ id: 'metric-ledger-roll', license: 'MIT' }],
+  });
+  writeJson(path.join(dir, 'fake-shot-index.json'), {
+    schemaVersion: 1,
+    indexId: 'fake-index',
+    itemCount: 0,
+    items: [],
+  });
+
+  // 5) V-08 bare-manifest
+  writeJson(path.join(dir, 'bare-manifest.json'), structuredClone(defuddleManifest));
+
+  // 6) V-09 bad-no-scripts, bad-no-seg-bind, bad-trigger-word
+  const badNoScripts = structuredClone(defuddleManifest);
+  badNoScripts.audio_master.script_segments = [];
+  writeJson(path.join(dir, 'bad-no-scripts.json'), badNoScripts);
+
+  const badNoSegBind = structuredClone(defuddleManifest);
+  delete badNoSegBind.segments[0].script_segment_id;
+  writeJson(path.join(dir, 'bad-no-seg-bind.json'), badNoSegBind);
+
+  const badTriggerWord = structuredClone(defuddleManifest);
+  badTriggerWord.segments[4].trigger_word = '完全不存在的触发词';
+  writeJson(path.join(dir, 'bad-trigger-word.json'), badTriggerWord);
+
+  // 7) V-10 bad-decorative-broll, bad-empty-spec, bad-proof-hash, bad-3layer-dup
+  const badDecBroll = structuredClone(defuddleManifest);
+  delete badDecBroll.segments[4].claim_ref;
+  delete badDecBroll.segments[4].proof_binding;
+  writeJson(path.join(dir, 'bad-decorative-broll.json'), badDecBroll);
+
+  const badEmptySpec = structuredClone(defuddleManifest);
+  badEmptySpec.segments[5].claim_ref = 'C-PROOF-03';
+  badEmptySpec.segments[5].proof_binding = {
+    proof_type: 'official_spec',
+    source_ref: '',
+    quote_excerpt: '',
+    media_type: 'document',
+    observable_outcome: '空条款',
+  };
+  writeJson(path.join(dir, 'bad-empty-spec.json'), badEmptySpec);
+
+  const badProofHash = structuredClone(defuddleManifest);
+  badProofHash.segments[5].proof_binding = {
+    ...badProofHash.segments[5].proof_binding,
+    sha256: 'f'.repeat(64),
+  };
+  writeJson(path.join(dir, 'bad-proof-hash.json'), badProofHash);
+
+  const bad3Layer = structuredClone(defuddleManifest);
+  bad3Layer.segments[0].headline = '每次复制网页长文总夹带侧边栏和弹窗';
+  bad3Layer.segments[0].foreground_text = '每次复制网页长文总夹带侧边栏和弹窗';
+  bad3Layer.segments[0].subtitle_text = '每次复制网页长文总夹带侧边栏和弹窗';
+  writeJson(path.join(dir, 'bad-3layer-dup.json'), bad3Layer);
+
+  // 8) V-11 legacy-custom-authored
+  const legacyCustom = structuredClone(legacy12);
+  legacyCustom.segments[0].candidates[0].source = 'custom-authored';
+  writeJson(path.join(dir, 'legacy-custom-authored.json'), legacyCustom);
+
+  // 9) V-14 four project dirs: proj-prod, proj-legacy-old, proj-disguised-old, proj-prod-bad-broll
+  // 9a) proj-prod
+  const projProd = path.join(dir, 'proj-prod');
+  initProject({
+    dir: projProd,
+    title: 'Defuddle 产品宣传片',
+    tier: 'express',
+    engine: 'remotion',
+    contentKind: 'product',
+    productBrief: 'product-brief.json',
+  });
+  const prodBundle = buildDefuddleFixturesInDir(projProd);
+  writeJson(path.join(projProd, 'product-brief.json'), prodBundle.brief);
+  writeJson(path.join(projProd, 'breakdown.json'), { ok: true });
+  advanceProjectStage({ dir: projProd, to: 'breakdown', evidence: path.join(projProd, 'breakdown.json') });
+  lockProjectStyle({ dir: projProd, structureId: 'product-value-ab-roll', skinId: 'clean-product-glass' });
+  const prodManifestPath = path.join(projProd, 'storyboard-manifest.json');
+  writeJson(prodManifestPath, prodBundle.defuddleManifest);
+  // Pre-create all planned keyframe & seam PNGs so keyframes-unfilled hits MISSING_SHA256 and keyframes-filled passes!
+  const kfFilledPath = path.join(projProd, 'keyframes-filled.json');
+  planKeyframes({ manifestPath: prodManifestPath, outPath: kfFilledPath, includeSeams: true });
+  const kfFilledDoc = JSON.parse(fs.readFileSync(kfFilledPath, 'utf8'));
+  for (const fr of kfFilledDoc.frames) {
+    const absImg = path.join(projProd, fr.path);
+    fs.mkdirSync(path.dirname(absImg), { recursive: true });
+    fs.writeFileSync(absImg, TINY_PNG);
+    fr.sha256 = sha256File(absImg);
+  }
+  writeJson(kfFilledPath, kfFilledDoc);
+
+  // 9b) proj-legacy-old (missing content_kind, zero product artifacts)
+  const projLegacyOld = path.join(dir, 'proj-legacy-old');
+  initProject({ dir: projLegacyOld, title: '历史纯知识项目', tier: 'express', engine: 'hyperframes' });
+  writeJson(path.join(projLegacyOld, 'breakdown.json'), { ok: true });
+  advanceProjectStage({ dir: projLegacyOld, to: 'breakdown', evidence: path.join(projLegacyOld, 'breakdown.json') });
+  lockProjectStyle({ dir: projLegacyOld, structureId: 'conflict-ledger-60s', skinId: 'warm-editorial' });
+  const oldRecPath = path.join(projLegacyOld, PROJECT_RECORD_FILE);
+  const oldRec = JSON.parse(fs.readFileSync(oldRecPath, 'utf8'));
+  delete oldRec.content_kind;
+  writeJson(oldRecPath, oldRec);
+  writeJson(path.join(projLegacyOld, 'storyboard.json'), legacy12);
+
+  // 9c) proj-disguised-old (missing content_kind, but has product-brief.json)
+  const projDisguised = path.join(dir, 'proj-disguised-old');
+  initProject({ dir: projDisguised, title: '伪装旧知识项目', tier: 'express', engine: 'hyperframes' });
+  writeJson(path.join(projDisguised, 'breakdown.json'), { ok: true });
+  advanceProjectStage({ dir: projDisguised, to: 'breakdown', evidence: path.join(projDisguised, 'breakdown.json') });
+  lockProjectStyle({ dir: projDisguised, structureId: 'conflict-ledger-60s', skinId: 'warm-editorial' });
+  const disgRecPath = path.join(projDisguised, PROJECT_RECORD_FILE);
+  const disgRec = JSON.parse(fs.readFileSync(disgRecPath, 'utf8'));
+  delete disgRec.content_kind;
+  writeJson(disgRecPath, disgRec);
+  writeJson(path.join(projDisguised, 'product-brief.json'), brief);
+  writeJson(path.join(projDisguised, 'storyboard.json'), legacy12);
+
+  // 9d) proj-prod-bad-broll (content_kind=product, manifest has decorative B-roll)
+  const projBadBroll = path.join(dir, 'proj-prod-bad-broll');
+  initProject({
+    dir: projBadBroll,
+    title: '缺证据 B-roll 产品项目',
+    tier: 'express',
+    engine: 'remotion',
+    contentKind: 'product',
+    productBrief: 'product-brief.json',
+  });
+  const badBrollBundle = buildDefuddleFixturesInDir(projBadBroll);
+  writeJson(path.join(projBadBroll, 'product-brief.json'), badBrollBundle.brief);
+  writeJson(path.join(projBadBroll, 'breakdown.json'), { ok: true });
+  advanceProjectStage({ dir: projBadBroll, to: 'breakdown', evidence: path.join(projBadBroll, 'breakdown.json') });
+  lockProjectStyle({ dir: projBadBroll, structureId: 'product-value-ab-roll', skinId: 'clean-product-glass' });
+  const badProdManifest = structuredClone(badBrollBundle.defuddleManifest);
+  delete badProdManifest.segments[4].claim_ref;
+  delete badProdManifest.segments[4].proof_binding;
+  writeJson(path.join(projBadBroll, 'storyboard-manifest.json'), badProdManifest);
+
+  // 10) V-15 missing-idx-dir & tampered-cat-dir
+  const vcDir = findOfficialVcDir();
+  const missingIdxDir = path.join(dir, 'missing-idx-dir');
+  const tamperedCatDir = path.join(dir, 'tampered-cat-dir');
+  fs.mkdirSync(missingIdxDir, { recursive: true });
+  fs.mkdirSync(tamperedCatDir, { recursive: true });
+  if (vcDir) {
+    fs.copyFileSync(path.join(vcDir, 'catalog.json'), path.join(missingIdxDir, 'catalog.json'));
+    fs.copyFileSync(path.join(vcDir, 'shot-cards-index.json'), path.join(tamperedCatDir, 'shot-cards-index.json'));
+    const tamCat = JSON.parse(fs.readFileSync(path.join(vcDir, 'catalog.json'), 'utf8'));
+    tamCat.components[0].description = `${tamCat.components[0].description || ''}X`;
+    writeJson(path.join(tamperedCatDir, 'catalog.json'), tamCat);
+  } else {
+    writeJson(path.join(missingIdxDir, 'catalog.json'), { version: 'stub', components: [] });
+    writeJson(path.join(tamperedCatDir, 'catalog.json'), { version: 'tampered', components: [] });
+    writeJson(path.join(tamperedCatDir, 'shot-cards-index.json'), { schemaVersion: 1, items: [] });
+  }
+
+  // 11) V-16 license & attribution tampering
+  const bad42Lic = structuredClone(defuddleManifest);
+  bad42Lic.segments[5].candidates[0].license = 'MIT';
+  writeJson(path.join(dir, 'bad-42-apache-as-mit.json'), bad42Lic);
+
+  const bad157Lic = structuredClone(defuddleManifest);
+  bad157Lic.segments[4].candidates[0].license = 'MIT';
+  writeJson(path.join(dir, 'bad-157-apache-as-mit.json'), bad157Lic);
+
+  const bad42Attr = structuredClone(defuddleManifest);
+  bad42Attr.segments[5].candidates[0].attribution = 'Copyright Someone Else';
+  writeJson(path.join(dir, 'bad-42-attr-tampered.json'), bad42Attr);
+
+  const bad157Attr = structuredClone(defuddleManifest);
+  bad157Attr.segments[4].candidates[0].attribution = '';
+  writeJson(path.join(dir, 'bad-157-attr-empty.json'), bad157Attr);
+
+  // 12) P1 empty-shell product-brief fixture & project (W432 repro)
+  const malformedBrief = {
+    schemaVersion: 1,
+    product: {},
+    audience_and_scene: {},
+    pain_and_cost: { pain_summary: 'x' },
+    existing_alternatives: [],
+    capability_and_proofs: [],
+    why_this_product: {},
+    cta: { hold_min_sec: 1.2 },
+    production_prefs: structuredClone(brief.production_prefs),
+  };
+  writeJson(path.join(dir, 'malformed-brief.json'), malformedBrief);
+
+  const projMalformed = path.join(dir, 'proj-prod-malformed-brief');
+  initProject({
+    dir: projMalformed,
+    title: '空壳简报产品项目',
+    tier: 'express',
+    engine: 'remotion',
+    contentKind: 'product',
+    productBrief: 'product-brief.json',
+  });
+  const malBundle = buildDefuddleFixturesInDir(projMalformed);
+  writeJson(path.join(projMalformed, 'product-brief.json'), malformedBrief);
+  writeJson(path.join(projMalformed, 'breakdown.json'), { ok: true });
+  advanceProjectStage({ dir: projMalformed, to: 'breakdown', evidence: path.join(projMalformed, 'breakdown.json') });
+  lockProjectStyle({ dir: projMalformed, structureId: 'product-value-ab-roll', skinId: 'clean-product-glass' });
+  writeJson(path.join(projMalformed, 'storyboard-manifest.json'), malBundle.defuddleManifest);
+
+  return { dir, vcDir };
+}
+
+// CLI mode: --emit-fixtures <dir> (used verbatim by §6.3 acceptance commands V-02..V-17)
+const emitFlagIdx = process.argv.indexOf('--emit-fixtures');
+if (emitFlagIdx !== -1) {
+  const targetDir = process.argv[emitFlagIdx + 1];
+  if (!targetDir) {
+    console.error('Usage: node tests/phase1-gate-and-recommender.test.mjs --emit-fixtures <dir>');
+    process.exit(2);
+  }
+  const emitted = emitAllPhase1Fixtures(targetDir);
+  console.log(JSON.stringify({ ok: true, emittedDir: emitted.dir, officialVcResolved: Boolean(emitted.vcDir) }));
+  process.exit(0);
+}
+
+test('phase1: item_count 与 high_text_density 校准集覆盖 1/3/4 边界与四并列子句', () => {
+  const cal = JSON.parse(fs.readFileSync(CALIBRATION_PATH, 'utf8'));
+  for (const c of cal.itemCountCases) {
+    const res = computeItemCountAndDensity(c, c.duration_s);
+    assert.equal(res.item_count, c.expected_item_count, `${c.id} item_count mismatch`);
+    assert.equal(res.high_text_density, c.expected_high_text_density, `${c.id} high_text_density mismatch`);
+  }
+});
+
+test('phase1: build-brief 支持 8 段 7 拍、4 段核心 4 拍，少于 4 段退 2 报 TOO_FEW_SEGMENTS_FOR_AB_ROLL', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dcs-p1-brief-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const { brief, timeline8, timeline4 } = buildDefuddleFixturesInDir(tmp);
+  const pbPath = path.join(tmp, 'brief.json');
+  const t8Path = path.join(tmp, 't8.json');
+  const t4Path = path.join(tmp, 't4.json');
+  const t3Path = path.join(tmp, 't3.json');
+  writeJson(pbPath, brief);
+  writeJson(t8Path, timeline8);
+  writeJson(t4Path, timeline4);
+  writeJson(t3Path, { schemaVersion: 1, script_segments: timeline4.script_segments.slice(0, 3) });
+
+  const r8 = buildStoryboardBrief({ productBriefPath: pbPath, scriptTimelinePath: t8Path, outPath: path.join(tmp, 'sb8.json') });
+  assert.equal(r8.ok, true);
+  assert.deepEqual(
+    [...new Set(r8.beatsAssigned)],
+    ['pain_hook', 'status_quo_cost', 'alternatives_fail', 'capability_turn', 'live_proof', 'why_this_differentiator', 'cta']
+  );
+  assert.equal(r8.brief.segments[0].item_count, 1);
+  assert.equal(r8.brief.segments[2].item_count, 3);
+  assert.equal(r8.brief.segments[5].item_count, 4);
+  assert.equal(r8.brief.segments[5].high_text_density, true);
+
+  const r4 = buildStoryboardBrief({ productBriefPath: pbPath, scriptTimelinePath: t4Path, outPath: path.join(tmp, 'sb4.json') });
+  assert.equal(r4.ok, true);
+  assert.deepEqual(r4.beatsAssigned, ['pain_hook', 'capability_turn', 'live_proof', 'cta']);
+
+  const r3 = buildStoryboardBrief({ productBriefPath: pbPath, scriptTimelinePath: t3Path });
+  assert.equal(r3.ok, false);
+  assert.equal(r3.exitCode, 2);
+  assert.equal(r3.code, 'TOO_FEW_SEGMENTS_FOR_AB_ROLL');
+});
+
+test('phase1: P1 产品简报完整 Schema 校验（空壳/缺必填子字段/空数组）与 build-brief 共享校验器', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dcs-p1-schema-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const { brief, timeline8 } = buildDefuddleFixturesInDir(tmp);
+  const t8Path = path.join(tmp, 't8.json');
+  writeJson(t8Path, timeline8);
+
+  // 1) W432 空壳简报必须失败并列出多项子字段错误
+  const malformed = {
+    schemaVersion: 1,
+    product: {},
+    audience_and_scene: {},
+    pain_and_cost: { pain_summary: 'x' },
+    existing_alternatives: [],
+    capability_and_proofs: [],
+    why_this_product: {},
+    cta: { hold_min_sec: 1.2 },
+    production_prefs: structuredClone(brief.production_prefs),
+  };
+  const malPath = path.join(tmp, 'malformed.json');
+  writeJson(malPath, malformed);
+  const malRes = buildStoryboardBrief({ productBriefPath: malPath, scriptTimelinePath: t8Path });
+  assert.equal(malRes.ok, false);
+  assert.equal(malRes.exitCode, 1);
+  assert.equal(malRes.code, 'PRODUCT_BRIEF_INVALID');
+  assert.ok(malRes.errors.length >= 10, `Expected >=10 schema errors, got ${malRes.errors.length}`);
+  assert.ok(malRes.errors.some((e) => e.message.includes('product.id')));
+  assert.ok(malRes.errors.some((e) => e.message.includes('cost_claim_id')));
+  assert.ok(malRes.errors.some((e) => e.message.includes('existing_alternatives')));
+  assert.ok(malRes.errors.some((e) => e.message.includes('capability_and_proofs')));
+
+  // 2) 缺 product.id
+  const noPid = structuredClone(brief);
+  delete noPid.product.id;
+  const noPidPath = path.join(tmp, 'no-pid.json');
+  writeJson(noPidPath, noPid);
+  const rNoPid = buildStoryboardBrief({ productBriefPath: noPidPath, scriptTimelinePath: t8Path });
+  assert.equal(rNoPid.ok, false);
+  assert.equal(rNoPid.code, 'PRODUCT_BRIEF_INVALID');
+  assert.ok(rNoPid.errors.some((e) => e.message.includes('product.id')));
+
+  // 3) 缺 cost_claim_id 与 methodology_or_source
+  const noCost = structuredClone(brief);
+  delete noCost.pain_and_cost.cost_claim_id;
+  delete noCost.pain_and_cost.cost_evidence.methodology_or_source;
+  const noCostPath = path.join(tmp, 'no-cost.json');
+  writeJson(noCostPath, noCost);
+  const rNoCost = buildStoryboardBrief({ productBriefPath: noCostPath, scriptTimelinePath: t8Path });
+  assert.equal(rNoCost.ok, false);
+  assert.ok(rNoCost.errors.some((e) => e.message.includes('cost_claim_id')));
+  assert.ok(rNoCost.errors.some((e) => e.message.includes('methodology_or_source')));
+
+  // 4) 空 existing_alternatives
+  const noAlt = structuredClone(brief);
+  noAlt.existing_alternatives = [];
+  const noAltPath = path.join(tmp, 'no-alt.json');
+  writeJson(noAltPath, noAlt);
+  const rNoAlt = buildStoryboardBrief({ productBriefPath: noAltPath, scriptTimelinePath: t8Path });
+  assert.equal(rNoAlt.ok, false);
+  assert.ok(rNoAlt.errors.some((e) => e.message.includes('existing_alternatives')));
+
+  // 5) capability_and_proofs 缺 proof.observable_outcome
+  const noOut = structuredClone(brief);
+  delete noOut.capability_and_proofs[0].proof.observable_outcome;
+  const noOutPath = path.join(tmp, 'no-out.json');
+  writeJson(noOutPath, noOut);
+  const rNoOut = buildStoryboardBrief({ productBriefPath: noOutPath, scriptTimelinePath: t8Path });
+  assert.equal(rNoOut.ok, false);
+  assert.ok(rNoOut.errors.some((e) => e.message.includes('observable_outcome')));
+});
+
+test('phase1: P2-4 两张独立 real_capture 图片不得被误判为 before_screenshot/after_screenshot', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dcs-p24-assets-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const { brief, timeline8 } = buildDefuddleFixturesInDir(tmp);
+  const t8Path = path.join(tmp, 't8.json');
+  writeJson(t8Path, timeline8);
+
+  const twoIndependentImgs = structuredClone(brief);
+  twoIndependentImgs.capability_and_proofs = [
+    {
+      claim_id: 'C-IMG-01',
+      capability_statement: '终端单命令离线抽取网页并输出标准标题',
+      proof: {
+        proof_type: 'real_capture',
+        asset_rel_path: 'proofs/cli-capture.png',
+        media_type: 'image',
+        observable_outcome: '单条命令返回退出码零并输出标准文档',
+      },
+    },
+    {
+      claim_id: 'C-IMG-02',
+      capability_statement: '导出文档可在本地编辑器完整渲染代码块',
+      proof: {
+        proof_type: 'real_capture',
+        asset_rel_path: 'proofs/after-clean.png',
+        media_type: 'image',
+        observable_outcome: '代码块高亮与缩进原样保留无错乱',
+      },
+    },
+  ];
+  const indPath = path.join(tmp, 'two-ind-imgs.json');
+  writeJson(indPath, twoIndependentImgs);
+  const rInd = buildStoryboardBrief({ productBriefPath: indPath, scriptTimelinePath: t8Path });
+  assert.equal(rInd.ok, true, JSON.stringify(rInd));
+  for (const seg of rInd.brief.segments) {
+    assert.ok(seg.available_assets.includes('product_screenshot'));
+    assert.equal(seg.available_assets.includes('before_screenshot'), false);
+    assert.equal(seg.available_assets.includes('after_screenshot'), false);
+  }
+
+  // 对照：含 before_after_screenshot 成对路径的简报应正常推导 before/after 槽位
+  const pairedPath = path.join(tmp, 'paired-brief.json');
+  writeJson(pairedPath, brief);
+  const rPaired = buildStoryboardBrief({ productBriefPath: pairedPath, scriptTimelinePath: t8Path });
+  assert.equal(rPaired.ok, true);
+  assert.ok(rPaired.brief.segments[0].available_assets.includes('before_screenshot'));
+  assert.ok(rPaired.brief.segments[0].available_assets.includes('after_screenshot'));
+});
+
+test('phase1: P2-1 纯知识分镜携带 host_mode 不被误判为产品特征（legacy-knowledge 与 project-ctl 均放行）', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dcs-p21-hostmode-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  emitAllPhase1Fixtures(tmp);
+
+  const legacyWithHost = JSON.parse(fs.readFileSync(path.join(tmp, 'legacy-12.json'), 'utf8'));
+  legacyWithHost.host_mode = 'voice_anchor_stage';
+  const manifestPath = path.join(tmp, 'legacy-with-host-mode.json');
+  writeJson(manifestPath, legacyWithHost);
+
+  const gateRes = runComponentGate({
+    manifestPath,
+    mode: 'legacy-knowledge',
+    catalogPath: BUILTIN_CATALOG_PATH,
+  });
+  assert.equal(gateRes.ok, true, JSON.stringify(gateRes.errors));
+  assert.equal(gateRes.exitCode, 0);
+
+  const projDir = path.join(tmp, 'proj-legacy-hostmode');
+  initProject({ dir: projDir, title: '纯知识带 host_mode 项目', tier: 'express', engine: 'hyperframes' });
+  writeJson(path.join(projDir, 'breakdown.json'), { ok: true });
+  advanceProjectStage({ dir: projDir, to: 'breakdown', evidence: path.join(projDir, 'breakdown.json') });
+  lockProjectStyle({ dir: projDir, structureId: 'conflict-ledger-60s', skinId: 'warm-editorial' });
+  const recPath = path.join(projDir, PROJECT_RECORD_FILE);
+  const rec = JSON.parse(fs.readFileSync(recPath, 'utf8'));
+  delete rec.content_kind;
+  writeJson(recPath, rec);
+  const evPath = path.join(projDir, 'storyboard.json');
+  writeJson(evPath, legacyWithHost);
+
+  const advRes = advanceProjectStage({ dir: projDir, to: 'plan', evidence: evPath });
+  assert.equal(advRes.ok, true, JSON.stringify(advRes));
+  assert.equal(advRes.stage, 'plan');
+});
+
+test('phase1: flywheel-digest 地址守卫、阶段 B 落地直链核验、体积超限与 JSONL 原子账本', async (t) => {
+  const cal = JSON.parse(fs.readFileSync(CALIBRATION_PATH, 'utf8'));
+  for (const url of cal.ssrfBlockedSamples) {
+    const res = await validateInputUrl(url, {
+      lookupFn: async () => [{ address: '127.0.0.1', family: 4 }],
+    });
+    assert.equal(res.ok, false, `Expected blocked URL: ${url}`);
+    assert.equal(res.code, 'FLYWHEEL_UNSAFE_URL_BLOCKED');
+  }
+  assert.equal(isBlockedIpAddress('::ffff:127.0.0.1'), true);
+  assert.equal(isBlockedIpAddress('::ffff:7f00:1'), true);
+  assert.equal(isBlockedIpAddress('100.64.10.2'), true);
+  assert.equal(isBlockedIpAddress('93.184.216.34'), false);
+
+  const stageBBlocked = await validateResolvedMediaMetadata(
+    {
+      webpage_url: 'https://example.com/v',
+      requested_downloads: [{ url: 'https://[::ffff:127.0.0.1]/secret.mp4' }],
+    },
+    { lookupFn: async () => [{ address: '93.184.216.34', family: 4 }] }
+  );
+  assert.equal(stageBBlocked.ok, false);
+  assert.equal(stageBBlocked.code, 'FLYWHEEL_UNSAFE_URL_BLOCKED');
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dcs-p1-fw-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+  const ledgerFile = path.join(tmp, 'pattern-inbox.jsonl');
+  const rec = appendLedgerRecord(ledgerFile, { kind: 'note', text: '测试条目' });
+  assert.ok(rec.event_id && /^[0-9a-f]{8}$/.test(rec.crc32));
+  const rows = readLedgerRecords(ledgerFile);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].validCrc, true);
+
+  // Oversize sparse file -> FLYWHEEL_MEDIA_TOO_LARGE
+  const oversize = path.join(tmp, 'oversize.mp4');
+  const fd = fs.openSync(oversize, 'w');
+  fs.ftruncateSync(fd, 151 * 1024 * 1024);
+  fs.closeSync(fd);
+  const overRes = await runFlywheelDigest({
+    sourceAdapter: 'direct-input',
+    file: oversize,
+    outDir: path.join(tmp, 'fw-out'),
+  });
+  assert.equal(overRes.ok, false);
+  assert.equal(overRes.exitCode, 1);
+  assert.equal(overRes.code, 'FLYWHEEL_MEDIA_TOO_LARGE');
+
+  // If ffmpeg is present, run full L0 local file test + validate 14-dim breakdown + assert zero dcs-flywheel-* leftovers
+  const ffmpegBin = resolveNativeBinary('ffmpeg');
+  if (ffmpegBin) {
+    const sampleMp4 = path.join(tmp, 'sample.mp4');
+    const gen = spawnSync(
+      ffmpegBin,
+      [
+        '-nostdin', '-y', '-hide_banner', '-loglevel', 'error',
+        '-f', 'lavfi', '-i', 'testsrc=duration=4:size=320x240:rate=10',
+        '-f', 'lavfi', '-i', 'sine=frequency=440:duration=4',
+        '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest',
+        sampleMp4,
+      ],
+      { encoding: 'utf8', shell: false, windowsHide: true, timeout: 30000 }
+    );
+    if (gen.status === 0) {
+      const beforeLeftovers = fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('dcs-flywheel-'));
+      const digRes = await runFlywheelDigest({
+        sourceAdapter: 'direct-input',
+        file: sampleMp4,
+        outDir: path.join(tmp, 'fw-ok'),
+      });
+      assert.equal(digRes.ok, true, JSON.stringify(digRes));
+      assert.equal(digRes.rights.media_reused, false);
+      const val = validateBreakdownFile({ file: digRes.breakdownPath });
+      assert.equal(val.ok, true, JSON.stringify(val.errors));
+      assert.equal(val.stats.craftAnatomyValidated, true);
+      const afterLeftovers = fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('dcs-flywheel-'));
+      assert.equal(afterLeftovers.length, beforeLeftovers.length, 'os.tmpdir() 不得残留 dcs-flywheel-*');
+    }
+  }
+});
+
+test('phase1: component-gate 强制 --catalog、Canonical JSON 哈希白名单、CRLF 容错、未知参数退 2 与零 Symbol 后门', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dcs-p1-gate-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  emitAllPhase1Fixtures(tmp);
+
+  // V-06: JS direct call & CLI both require --catalog
+  const jsNoCat = runComponentGate({
+    manifestPath: path.join(tmp, 'legacy-12.json'),
+    mode: 'legacy-knowledge',
+  });
+  assert.equal(jsNoCat.ok, false);
+  assert.equal(jsNoCat.exitCode, 1);
+  assert.ok(jsNoCat.errors.some((e) => e.code === 'CATALOG_REQUIRED'));
+
+  // Reject --extra-catalog with exit code 2
+  const extraProc = spawnSync(
+    process.execPath,
+    [GATE_SCRIPT, 'check', '--manifest', path.join(tmp, 'legacy-12.json'), '--catalog', BUILTIN_CATALOG_PATH, '--extra-catalog', path.join(tmp, 'fake-catalog.json'), '--json'],
+    { encoding: 'utf8', windowsHide: true }
+  );
+  assert.equal(extraProc.status, 2);
+
+  // V-05 ③: omitting --mode with builtin 12 catalog yields CATALOG_ROLE_MISMATCH_FOR_PRODUCT_MODE THEN PRODUCT_BRIEF_REQUIRED_FOR_AB_ROLL
+  const v05Third = runComponentGate({
+    manifestPath: path.join(tmp, 'legacy-12.json'),
+    catalogPath: BUILTIN_CATALOG_PATH,
+  });
+  assert.equal(v05Third.ok, false);
+  const codes = v05Third.errors.map((e) => e.code);
+  const idxRole = codes.indexOf('CATALOG_ROLE_MISMATCH_FOR_PRODUCT_MODE');
+  const idxBrief = codes.indexOf('PRODUCT_BRIEF_REQUIRED_FOR_AB_ROLL');
+  assert.ok(idxRole >= 0 && idxBrief > idxRole, `Expected role mismatch before missing brief, got ${JSON.stringify(codes)}`);
+
+  // V-07 ①: untrusted catalog digest
+  const fakeCatRes = runComponentGate({
+    manifestPath: path.join(tmp, 'legacy-12.json'),
+    mode: 'legacy-knowledge',
+    catalogPath: path.join(tmp, 'fake-catalog.json'),
+  });
+  assert.equal(fakeCatRes.ok, false);
+  assert.ok(fakeCatRes.errors.some((e) => e.code === 'UNTRUSTED_CATALOG_DIGEST'));
+
+  // V-11 ②: custom-authored disabled in Phase 1
+  const customRes = runComponentGate({
+    manifestPath: path.join(tmp, 'legacy-custom-authored.json'),
+    mode: 'legacy-knowledge',
+    catalogPath: BUILTIN_CATALOG_PATH,
+  });
+  assert.equal(customRes.ok, false);
+  assert.ok(customRes.errors.some((e) => e.code === 'CUSTOM_AUTHORED_DISABLED_PHASE1'));
+
+  // CRLF + 4-space copy of builtin 12 catalog produces identical canonical SHA-256 and passes
+  const raw12 = JSON.parse(fs.readFileSync(BUILTIN_CATALOG_PATH, 'utf8'));
+  const crlf12Path = path.join(tmp, 'crlf-12.json');
+  fs.writeFileSync(crlf12Path, JSON.stringify(raw12, null, 4).replace(/\n/g, '\r\n'), 'utf8');
+  assert.equal(canonicalJsonSha256(crlf12Path).sha256, canonicalJsonSha256(BUILTIN_CATALOG_PATH).sha256);
+  const crlfOk = runComponentGate({
+    manifestPath: path.join(tmp, 'legacy-12.json'),
+    mode: 'legacy-knowledge',
+    catalogPath: crlf12Path,
+  });
+  assert.equal(crlfOk.ok, true, JSON.stringify(crlfOk.errors));
+
+  // Pure validateCatalogEntryCompliance rejects containsThirdPartyMedia=true
+  const thirdPartyRes = validateCatalogEntryCompliance(
+    { id: 'bad-media', license: 'MIT', provenance: { containsThirdPartyMedia: true } },
+    'SEG01'
+  );
+  assert.equal(thirdPartyRes.ok, false);
+  assert.ok(thirdPartyRes.errors.some((e) => e.code === 'CATALOG_THIRD_PARTY_MEDIA_BLOCKED'));
+});
+
+test('phase1: 官方 42+157 端到端推荐、门禁、project-ctl 防伪装与 Apache 署名校验（检测到官方资产时执行）', (t) => {
+  const vcDir = findOfficialVcDir();
+  if (!vcDir) {
+    t.skip('Standalone run without dsbot-hive templates/video-components; full cross-skill checks run via V-01..V-17');
+    return;
+  }
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dcs-p1-e2e-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  emitAllPhase1Fixtures(tmp);
+
+  const cat42 = path.join(vcDir, 'catalog.json');
+  const idx157 = path.join(vcDir, 'shot-cards-index.json');
+  const pb = path.join(tmp, 'defuddle-brief.json');
+
+  // Recommender determinism + high_text_density 3D block & pip_state hidden
+  const sbPath = path.join(tmp, 'sb8.json');
+  buildStoryboardBrief({
+    productBriefPath: pb,
+    scriptTimelinePath: path.join(tmp, 'defuddle-timeline-8seg.json'),
+    outPath: sbPath,
+  });
+  const d1 = path.join(tmp, 'draft1.json');
+  const d2 = path.join(tmp, 'draft2.json');
+  const r1 = recommendComponents({ briefPath: sbPath, catalogPath: cat42, shotIndexPath: idx157, emitManifestDraftPath: d1 });
+  const r2 = recommendComponents({ briefPath: sbPath, catalogPath: cat42, shotIndexPath: idx157, emitManifestDraftPath: d2 });
+  assert.equal(r1.ok, true, JSON.stringify(r1));
+  assert.equal(r2.ok, true);
+  assert.equal(fs.readFileSync(d1, 'utf8'), fs.readFileSync(d2, 'utf8'), '重跑两次推荐草稿必须完全一致');
+  const denseRec = r1.recommendations[5];
+  assert.equal(denseRec.high_text_density, true);
+  assert.equal(denseRec.pip_state, 'hidden');
+  assert.ok(denseRec.top3.every((c) => c.requires3dPerspective === false), '高密文本段必须过滤全部 3D 透视组件');
+
+  // V-04: required_attributions includes both adapted-p0-4-product-capture-cam & shotcard:before-after-slider-scrub
+  const v04 = runComponentGate({
+    manifestPath: path.join(tmp, 'defuddle-manifest.json'),
+    productBriefPath: pb,
+    catalogPath: cat42,
+    shotIndexPath: idx157,
+  });
+  assert.equal(v04.ok, true, JSON.stringify(v04.errors));
+  const attrMap = new Map(v04.required_attributions.map((a) => [a.id, a.attribution]));
+  assert.equal(attrMap.get('adapted-p0-4-product-capture-cam'), ATTR_CAPTURE_CAM);
+  assert.equal(attrMap.get('shotcard:before-after-slider-scrub'), ATTR_SHOTCRAFT);
+
+  // V-14 ④: disguised legacy project containing product-brief.json fails closed with ZERO write
+  const disgDir = path.join(tmp, 'proj-disguised-old');
+  const beforeRec = fs.readFileSync(path.join(disgDir, PROJECT_RECORD_FILE), 'utf8');
+  const disgRes = advanceProjectStage({ dir: disgDir, to: 'plan', evidence: path.join(disgDir, 'storyboard.json') });
+  assert.equal(disgRes.ok, false);
+  assert.equal(disgRes.code, 'LEGACY_PROJECT_CONTAINS_PRODUCT_ARTIFACTS');
+  assert.equal(fs.readFileSync(path.join(disgDir, PROJECT_RECORD_FILE), 'utf8'), beforeRec);
+
+  // V-16: license & attribution tampering
+  for (const [fname, expectedCode] of [
+    ['bad-42-apache-as-mit.json', 'LICENSE_LABEL_MISMATCH'],
+    ['bad-157-apache-as-mit.json', 'LICENSE_LABEL_MISMATCH'],
+    ['bad-42-attr-tampered.json', 'APACHE_ATTRIBUTION_TAMPERED'],
+    ['bad-157-attr-empty.json', 'APACHE_ATTRIBUTION_TAMPERED'],
+  ]) {
+    const r = runComponentGate({
+      manifestPath: path.join(tmp, fname),
+      productBriefPath: pb,
+      catalogPath: cat42,
+      shotIndexPath: idx157,
+    });
+    assert.equal(r.ok, false, `${fname} should fail`);
+    assert.ok(r.errors.some((e) => e.code === expectedCode), `${fname} expected ${expectedCode}, got ${JSON.stringify(r.errors)}`);
+  }
+
+  // P1 端到端回归：空壳简报 + 缺子字段简报 + 越权 claim_ref 均在 component-gate 与 project-ctl 被拦且零写盘
+  const malGate = runComponentGate({
+    manifestPath: path.join(tmp, 'defuddle-manifest.json'),
+    productBriefPath: path.join(tmp, 'malformed-brief.json'),
+    catalogPath: cat42,
+    shotIndexPath: idx157,
+  });
+  assert.equal(malGate.ok, false);
+  assert.equal(malGate.exitCode, 1);
+  assert.ok(malGate.errors.some((e) => e.code === 'PRODUCT_BRIEF_INVALID'));
+  const claimNotFoundSegs = malGate.errors.filter((e) => e.code === 'CLAIM_REF_NOT_FOUND_IN_BRIEF').map((e) => e.segmentId);
+  assert.deepEqual(claimNotFoundSegs, ['SEG02', 'SEG05', 'SEG06']);
+
+  // 正常简报但 manifest 引用不存在的 claim_ref -> CLAIM_REF_NOT_FOUND_IN_BRIEF
+  const badClaimManifest = JSON.parse(fs.readFileSync(path.join(tmp, 'defuddle-manifest.json'), 'utf8'));
+  badClaimManifest.segments[4].claim_ref = 'C-UNKNOWN-999';
+  const badClaimPath = path.join(tmp, 'bad-claim-ref-manifest.json');
+  writeJson(badClaimPath, badClaimManifest);
+  const badClaimGate = runComponentGate({
+    manifestPath: badClaimPath,
+    productBriefPath: pb,
+    catalogPath: cat42,
+    shotIndexPath: idx157,
+  });
+  assert.equal(badClaimGate.ok, false);
+  assert.ok(badClaimGate.errors.some((e) => e.code === 'CLAIM_REF_NOT_FOUND_IN_BRIEF' && e.segmentId === 'SEG05'));
+
+  // 简报内某条 proof 缺 observable_outcome -> 既报 PRODUCT_BRIEF_INVALID，也不得算作有效 claim
+  const partialBrief = JSON.parse(fs.readFileSync(pb, 'utf8'));
+  delete partialBrief.capability_and_proofs[0].proof.observable_outcome;
+  const partialBriefPath = path.join(tmp, 'partial-proof-brief.json');
+  writeJson(partialBriefPath, partialBrief);
+  const partialGate = runComponentGate({
+    manifestPath: path.join(tmp, 'defuddle-manifest.json'),
+    productBriefPath: partialBriefPath,
+    catalogPath: cat42,
+    shotIndexPath: idx157,
+  });
+  assert.equal(partialGate.ok, false);
+  assert.ok(partialGate.errors.some((e) => e.code === 'PRODUCT_BRIEF_INVALID' && e.message.includes('observable_outcome')));
+  assert.ok(partialGate.errors.some((e) => e.code === 'CLAIM_REF_NOT_FOUND_IN_BRIEF' && e.segmentId === 'SEG05'));
+
+  // project-ctl advance --to plan 面对空壳 product-brief.json 必须退 1、不推进阶段且零写盘
+  const malProjDir = path.join(tmp, 'proj-prod-malformed-brief');
+  const beforeMalRec = fs.readFileSync(path.join(malProjDir, PROJECT_RECORD_FILE), 'utf8');
+  const malAdv = advanceProjectStage({
+    dir: malProjDir,
+    to: 'plan',
+    evidence: path.join(malProjDir, 'storyboard-manifest.json'),
+    catalogPath: cat42,
+    shotIndexPath: idx157,
+  });
+  assert.equal(malAdv.ok, false);
+  assert.equal(malAdv.exitCode, 1);
+  assert.equal(malAdv.code, 'COMPONENT_GATE_FAILED');
+  assert.ok(malAdv.errors.some((e) => e.code === 'PRODUCT_BRIEF_INVALID'));
+  assert.ok(malAdv.errors.some((e) => e.code === 'CLAIM_REF_NOT_FOUND_IN_BRIEF'));
+  assert.equal(fs.readFileSync(path.join(malProjDir, PROJECT_RECORD_FILE), 'utf8'), beforeMalRec);
+  assert.equal(JSON.parse(beforeMalRec).stage, 'breakdown');
+});

@@ -44,5 +44,5 @@
 
 ## 4. 使用与扩展边界
 
-- **选型门禁联动**：运行 `node scripts/component-gate.mjs check --manifest <storyboard.json> --catalog assets/mechanisms/catalog.json` 时，门禁会核查每段是否围绕可见对象动作比较了至少 3 个候选机制、是否超出连续重复上限，以及外部自定义条目的 `license` 是否属于可商用白名单。
-- **自定义沉淀**：重点成片验证有效的新原创镜头，应先剥离当期私有文案、姓名与业务截图，补齐上述 `inputs`、`license` 与 `provenance` 字段后再写入项目自定义目录，切勿混入未经确权的第三方素材或非商用代码。
+- **选型门禁联动**：纯知识口播项目运行 `node scripts/component-gate.mjs check --mode legacy-knowledge --manifest <storyboard.json> --catalog assets/mechanisms/catalog.json --json` 时，门禁会先核验本目录的 Canonical JSON SHA-256 位于官方白名单内，再核查每段 Top-3 候选理由、连续重复上限与许可 1:1 等值。
+- **官方白名单边界**：产品口播项目（默认 `--mode product-ab-roll`）须传入官方 42 条组件目录（`v0.5.0`）与 157 张镜头卡索引；Phase 1 关闭自定义未登记目录与 `custom-authored` 直通，任何新镜头需求均按脱敏规范记入人工组件研发需求池，绝不混入未经确权的第三方素材或非商用代码。

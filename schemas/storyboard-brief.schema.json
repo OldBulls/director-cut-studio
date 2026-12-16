@@ -1,0 +1,117 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "director-cut-studio Storyboard Brief Schema (v1)",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "product_id",
+    "structure_id",
+    "host_mode",
+    "platform",
+    "aspect_ratio",
+    "render_engine",
+    "preferred_skin_id",
+    "audio_master",
+    "segments"
+  ],
+  "properties": {
+    "schemaVersion": { "type": "integer", "const": 1 },
+    "product_id": { "type": "string", "minLength": 1 },
+    "structure_id": { "type": "string", "minLength": 1 },
+    "host_mode": {
+      "type": "string",
+      "enum": ["human_on_camera", "voice_anchor_stage", "product_hands_on"]
+    },
+    "platform": { "type": "string", "minLength": 1 },
+    "aspect_ratio": { "type": "string", "minLength": 3 },
+    "render_engine": { "type": "string", "enum": ["remotion", "hyperframes"] },
+    "preferred_skin_id": { "type": "string", "minLength": 1 },
+    "audio_master": {
+      "type": "object",
+      "required": ["duration_sec", "script_segments"],
+      "properties": {
+        "duration_sec": { "type": "number", "exclusiveMinimum": 0 },
+        "script_segments": {
+          "type": "array",
+          "minItems": 4,
+          "items": {
+            "type": "object",
+            "required": ["id", "start_s", "end_s", "text"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "start_s": { "type": "number", "minimum": 0 },
+              "end_s": { "type": "number", "exclusiveMinimum": 0 },
+              "text": { "type": "string", "minLength": 1 }
+            }
+          }
+        }
+      }
+    },
+    "segments": {
+      "type": "array",
+      "minItems": 4,
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "script_segment_id",
+          "start_s",
+          "end_s",
+          "duration_s",
+          "narrative_beat",
+          "roll_role",
+          "requestedRole",
+          "available_assets",
+          "item_count",
+          "high_text_density"
+        ],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "script_segment_id": { "type": "string", "minLength": 1 },
+          "start_s": { "type": "number", "minimum": 0 },
+          "end_s": { "type": "number", "exclusiveMinimum": 0 },
+          "duration_s": { "type": "number", "exclusiveMinimum": 0 },
+          "narrative_beat": {
+            "type": "string",
+            "enum": [
+              "pain_hook",
+              "status_quo_cost",
+              "alternatives_fail",
+              "capability_turn",
+              "live_proof",
+              "why_this_differentiator",
+              "cta"
+            ]
+          },
+          "roll_role": {
+            "type": "string",
+            "enum": ["a_roll_anchor", "a_roll_overlay", "b_roll_proof", "ab_bridge"]
+          },
+          "requestedRole": {
+            "type": "string",
+            "enum": ["segment-scene", "transition"]
+          },
+          "available_assets": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "product_screenshot",
+                "before_screenshot",
+                "after_screenshot",
+                "screen_recording",
+                "quote_source_doc",
+                "host_footage"
+              ]
+            }
+          },
+          "item_count": { "type": "integer", "minimum": 1 },
+          "high_text_density": { "type": "boolean" },
+          "claim_ref": { "type": "string" },
+          "proof_binding": { "type": "object" },
+          "trigger_word": { "type": "string" }
+        }
+      }
+    }
+  }
+}
