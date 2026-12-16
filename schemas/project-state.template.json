@@ -12,6 +12,14 @@
     "lockedAt": "2026-12-16T00:00:00.000Z",
     "history": []
   },
+  "express_direct_auth": {
+    "authorized": false,
+    "script_locked": false,
+    "authorized_by": "",
+    "user_instruction": "",
+    "script_evidence": null,
+    "authorized_at": null
+  },
   "stage": "brief",
   "stages": {
     "brief": {

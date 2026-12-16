@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | **适用片型** | 60–90 秒竖屏知识口播、痛点算账、单点功能快评 | 2–8 分钟横屏深度实机演示、产品首发宣传片、拟沉淀为模板的重点片 |
 | **母钟锁定要求** | 强制（无真实母钟音频前不得进入 `render`） | 强制（母钟锁定并过无偏发音检查后才进入渲染） |
-| **人工确认节点** | 文稿已锁且用户明确要求「直接出片」时，可在内部门禁全过后直达 `draft_ready`；否则在 `keyframes` 确认 1 次 | **至少 2 次人工拍板**：① `brief/plan` 确认文稿、风格锁与预算；② `keyframes` 边听母钟音频切片边审看真实关键帧与接缝 |
+| **人工确认节点** | 默认在 `keyframes` 人工审图确认 1 次 + `draft_ready` 终审；仅当文稿已锁且用户明确要求「直接出片」时，须显式运行 `authorize-direct --script-locked --direct-note "<用户指令>"` 登记可审计授权后，方可跳过 `keyframes` 人工停顿先行完成 `render → audio_qa → draft_ready` 技术校验（不伪造 `human_approved`，终审前 `delivery_ready` 仍为 `false`） | **至少 2 次人工拍板**（严禁直出跳过）：① `brief/plan` 确认文稿、风格锁与预算；② `keyframes` 边听母钟音频切片边审看真实关键帧与接缝 |
 | **高风险镜头预审** | 脚本校验关键帧哈希、字幕单行与安全区 | 额外挑最长文案、复杂实机录屏与跨段交接镜头做动态试片与无上下文盲看复述 |
 
 ## 2. 七阶段诚实状态机与推进规则
@@ -25,13 +25,18 @@ brief ──► breakdown ──► plan ──► keyframes ──► render �
 
 ### 核心诚实度约束
 
-1. **`technical_passed` 与 `human_approved` 物理分离**：
-   - 脚本校验通过仅更新当前阶段的 `technical_passed: true` 并绑定 `evidence` 文件路径；
-   - 只有收到创作者本人明确确认后，才允许传 `--human-approved` 记录人工批准；**严禁将脚本退出码 `0` 表述为「用户已认可」或「视觉审美已达标」**。
-2. **禁止跳级与禁止自动发布**：
-   - 未完成前序阶段证据绑定时，`project-ctl.mjs advance` 返回退出码 `1` 阻断推进；
+1. **`technical_passed`、`human_approved` 与 `delivery_ready` 三态严格分离**：
+   - `technical_passed`：仅表示当前阶段绑定了有效 `--evidence` 并通过脚本技术门禁（推进至 `draft_ready` 时自动强制执行 `verify-boundary` 密钥/私有路径/软链/受限字体扫描，任何档位均不可绕过）；
+   - `human_approved`：仅在收到创作者本人真实审看确认后显式传 `--human-approved` 时才置为 `true`；**严禁将脚本退出码 `0` 或直出授权伪造为 `human_approved: true`**；
+   - `delivery_ready`：仅表示待审草稿包已同时具备技术闭环与创作者真实确认，可由创作者本人前往平台手动发布。未获 `draft_ready --human-approved` 真实人工确认前，**`delivery_ready` 恒为 `false`**。
+2. **Express 显式直出技术推进授权（`express_direct_auth`，默认关闭）**：
+   - 仅限 `tier === "express"` 项目（`flagship` 档一律拒绝）；必须通过 `project-ctl.mjs authorize-direct --dir <proj> --script-locked --direct-note "<用户明确要求直接出片的指令依据>"`（或在 `advance` 中显式附带 `--express-direct --script-locked --direct-note "<用户指令>"`）写入可审计记录，禁止默认放行；
+   - 登记该授权后，允许在 `keyframes.technical_passed === true` 且 `keyframes.human_approved === false` 的前提下依序完成 `render → audio_qa → draft_ready` 技术校验（不跳过任何证据、渲染、音频或隐私边界门禁，且 `keyframes/render/audio_qa/draft_ready` 的 `human_approved` 均保持真实 `false`）；
+   - 当直出技术路径抵达 `draft_ready` 时，`draft_ready.technical_passed === true`、`draft_ready.human_approved === false`、**`delivery_ready === false`**；待创作者本人完整审看成片与音画并执行 `advance --to draft_ready --human-approved` 后，`delivery_ready` 方变为 `true`（同时如实保留 `keyframes.human_approved === false`，无需事后补写关键帧人工确认）。
+3. **禁止跳级与禁止自动发布**：
+   - 未完成前序阶段技术校验与证据绑定时，`project-ctl.mjs advance` 返回退出码 `1` 阻断推进；
    - 状态机终点固定为 `draft_ready`（`auto_publish_allowed: false`），任何脚本与 Agent 均不得代点各平台的公开发布按钮。
-3. **显式风格锁（`lock-style`）**：
+4. **显式风格锁（`lock-style`）**：
    - 进入 `plan` 前必须通过 `project-ctl.mjs lock-style` 显式锁定本期 `structureId` 与 `skinId`；中途更换风格必须留存变更记录并重跑受影响关键帧，禁止静默套用新皮肤覆盖既有工程。
 
 ### 七阶段输入、门禁与证据对照表

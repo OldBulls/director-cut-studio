@@ -12,7 +12,7 @@ description: 面向知识口播与产品宣传视频的导演编排与质量门�
 1. **只读探测先行**：接手任务先运行 `node <skill-dir>/scripts/env-probe.mjs --json`，摸清本机 Node、Python（识别 `<3.14` 语音兼容度与断链虚拟环境）、FFmpeg、浏览器及已装协作技能，不盲目假设环境、不静默联网装大包。
 2. **默认 `$0` 纯本机闭环**：优先采用「代码参数化动效（`hyperframes` / `remotion`）+ 真实产品截图/录屏 + 创作者自录音或本地语音 + `CC0` 物理音效」完成高质量出片，零付费账号即可跑通。
 3. **双档自动分流**：
-   - **Express 快产档**（`60–90s` 日更竖屏痛点口播/快评）：底线门禁全跑；文稿已锁且用户明确要求「直接出片」时可直达 `draft_ready`，否则在 `keyframes` 确认 1 次。
+   - **Express 快产档**（`60–90s` 日更竖屏痛点口播/快评）：底线门禁全跑；默认在 `keyframes` 确认 1 次；仅当文稿已锁且用户明确要求「直接出片」时，须先通过 `project-ctl.mjs authorize-direct --script-locked --direct-note "<用户指令>"` 显式登记可审计授权，方可跳过 `keyframes` 人工停顿先行完成 `render → audio_qa → draft_ready` 的技术校验（期间不伪造任何 `human_approved`，在创作者终审成片前 `delivery_ready` 保持 `false`）。
    - **Flagship 精品档**（`2–8min` 深度横屏实机/产品首发/模板母片）：强制经过「文稿与风格锁确认」+「边听母钟原声切片边审真实关键帧与接缝」两次人工拍板，高风险镜头须做动态试片与独立盲看复述。
 4. **先锁文稿与母钟，再进整片渲染**：未拿到真实录音/配音与词级时间轴前，最高只做到 `keyframes` 静态审看，严禁按估算语速强渲整片视频。
 
@@ -29,7 +29,7 @@ description: 面向知识口播与产品宣传视频的导演编排与质量门�
 9. **焦点有序移交与阅读窗**：新聚光或新标注出现前旧高亮先退位；信息落定后留足 `≥ 0.85s` 稳定阅读窗，相邻段优先同载体几何交接。
 10. **干净配音/录音禁默认分轨**：干净本地 TTS 与安静环境录音**严禁默认跑人声分离或重度降噪**（防啃坏高频齿音产生金属伪影）；仅嘈杂干声抢救或参考片拉片拆伴奏时按需走外部旁路。
 11. **商业许可白名单与付费前置授权**：硬拦截 `PolyForm-NC`、`CC-BY-NC`、`GPL`、`not-established` 组件与禁再分发商业字体；任何会产生第三方 API 扣费的生成请求，未获用户预算授权前一律阻断。
-12. **诚实状态机与绝不代发**：严格区分 `technical_passed`（脚本通过）与 `human_approved`（人工批准）；状态终点止步 `draft_ready`，**严禁自动点击任何平台公开发布**。
+12. **诚实状态机与绝不代发**：严格区分 `technical_passed`（脚本技术通过）、`human_approved`（创作者人工批准）与 `delivery_ready`（最终人工确认后方可交付手动发布，Express 直出路径未获成片人工确认前仍为 `false`）；状态终点止步 `draft_ready`，**严禁自动点击任何平台公开发布**。
 
 ## 3. 与本机可选视频/音频技能的协同分工
 
@@ -47,9 +47,10 @@ description: 面向知识口播与产品宣传视频的导演编排与质量门�
 # 1. 环境只读探测
 node <skill-dir>/scripts/env-probe.mjs --json
 
-# 2. 项目初始化、显式锁定四层风格、推进状态机与交付前隐私边界核查
+# 2. 项目初始化、显式锁定四层风格、（可选 Express 直出显式授权）、推进状态机与交付前隐私边界核查
 node <skill-dir>/scripts/project-ctl.mjs init --dir <proj> --title "项目名" --tier express --engine hyperframes --json
 node <skill-dir>/scripts/project-ctl.mjs lock-style --dir <proj> --structure conflict-ledger-60s --skin alert-ledger --reason "成本反差短口播" --json
+node <skill-dir>/scripts/project-ctl.mjs authorize-direct --dir <proj> --script-locked --direct-note "文稿已锁，用户明确要求直接出片" --json
 node <skill-dir>/scripts/project-ctl.mjs advance --dir <proj> --to plan --evidence <proj>/storyboard-manifest.json --json
 node <skill-dir>/scripts/project-ctl.mjs verify-boundary --dir <proj> --json
 

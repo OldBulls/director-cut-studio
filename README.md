@@ -6,7 +6,7 @@
 ## 核心特性
 
 - **MIT 许可、零第三方依赖**：本技能的脚本、模板、测试与文档由本项目自行编写并采用 MIT 许可；除 `references/05` 所列外部工具名称和链接仅作说明外，不包含第三方代码、文本、媒体或字体，亦不宣称对外部思想或通用方法拥有排他原创权。全部脚本基于 Node.js `>=22.19` 内置 ESM 模块，无 `node_modules`、无二进制资产、无网络外发调用，天然兼容 macOS / Windows / Linux。
-- **诚实状态机**：严格分离 `technical_passed`（脚本技术校验通过）与 `human_approved`（人工审看批准），最高阶段止步于 `draft_ready`，**禁止自动推进至 `published`**。
+- **诚实状态机**：严格分离 `technical_passed`（脚本技术校验通过）、`human_approved`（人工审看批准）与 `delivery_ready`（真实人工终审确认后才可交付手动发布）；Express 快产档仅在显式登记「文稿已锁 + 用户明确要求直接出片」可审计授权（`authorize-direct`）后，才允许跳过 `keyframes` 人工停顿先行跑完技术门禁（不伪造 `human_approved`，终审前 `delivery_ready` 保持 `false`；Flagship 档强制关键帧人工审看），最高阶段止步于 `draft_ready`，**禁止自动推进至 `published`**。
 - **合规先行**：内置参考视频原创改编校验、组件 Top-3 候选理由门禁、许可证白名单拦截（硬阻断 PolyForm-NC / CC-BY-NC / GPL / 未清权项）及项目边界脱敏扫描。
 - **双渲染底座无关**：同一套清单与门禁同时适配 `hyperframes`（轻量 HTML/CSS）与 `remotion`（复杂 React/3D），离线无渲染器即可完整运行全部校验与自测。
 
@@ -47,7 +47,7 @@ director-cut-studio/
 ├── scripts/                  # 零依赖 Node.js ESM 门禁与探测脚本
 │   ├── lib/fs-safe.mjs       # 跨平台安全路径、realpath、junction 检测、魔数头、SHA-256
 │   ├── env-probe.mjs         # 只读多媒体与音频环境探测（含断链 venv 与 Python 版本提示）
-│   ├── project-ctl.mjs       # 项目初始化、显式风格锁、诚实状态机与边界扫描
+│   ├── project-ctl.mjs       # 项目初始化、显式风格锁、Express 直出授权、诚实状态机与边界扫描
 │   ├── ref-breakdown.mjs     # 参考视频拆解初始化、合规校验与 Markdown 导出
 │   ├── component-gate.mjs    # 口播 100% 覆盖、Top-3 候选理由、许可白名单与关键帧门禁
 │   └── keyframe-manifest.mjs # 关键帧/接缝清单、SHA-256 校验与可选 FFmpeg 网格图
@@ -73,6 +73,8 @@ node scripts/env-probe.mjs --json
 node scripts/project-ctl.mjs init --dir ./my-video --title "60秒产品拆解" --tier express --engine hyperframes --json
 node scripts/project-ctl.mjs status --dir ./my-video --json
 node scripts/project-ctl.mjs lock-style --dir ./my-video --structure conflict-ledger-60s --skin warm-editorial --reason "适合快节奏对比口播" --json
+# （可选：仅 Express 档且文稿已锁 + 用户明确要求直接出片时显式登记授权，不伪造 human_approved）
+node scripts/project-ctl.mjs authorize-direct --dir ./my-video --script-locked --direct-note "文稿已锁，用户明确要求直接出片" --json
 node scripts/project-ctl.mjs advance --dir ./my-video --to breakdown --evidence ./my-video/reference-breakdown.json --json
 node scripts/project-ctl.mjs verify-boundary --dir ./my-video --json
 

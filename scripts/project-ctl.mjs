@@ -7,14 +7,18 @@
  *
  * 诚实原则：
  * - technical_passed（技术门禁通过）与 human_approved（人工审看批准）严格分离；
- * - delivery_ready 仅在 draft_ready 阶段且 keyframes + draft_ready 均已人工批准时为 true；
+ * - Express 快产档仅在显式登记可审计的「文稿已锁 + 用户明确要求直接出片」授权（authorize-direct 或 advance --express-direct）后，
+ *   才允许在 keyframes.technical_passed=true 且 keyframes.human_approved=false 时继续推进 render -> audio_qa -> draft_ready 的技术校验，
+ *   期间绝不伪造任何阶段的 human_approved；Flagship 精品档一律强制关键帧人工审看；
+ * - delivery_ready 在未获得创作者对成片的真实人工确认（draft_ready.human_approved=true）前恒为 false；
  * - 运行时项目文件命名为 director-project.json（跨平台原子写入 + 排他锁）。
  *
  * 用法：
  *   node scripts/project-ctl.mjs init --dir <proj> --title <标题> [--tier express|flagship] [--engine hyperframes|remotion|custom] [--structure <id>] [--skin <id>] [--platform <p>] [--aspect-ratio <r>] [--force] [--json]
  *   node scripts/project-ctl.mjs status --dir <proj> [--json]
  *   node scripts/project-ctl.mjs lock-style --dir <proj> [--structure <id>] [--skin <id>] [--engine <e>] [--reason <说明>] [--json]
- *   node scripts/project-ctl.mjs advance --dir <proj> --to <stage> [--evidence <文件>] [--human-approved] [--reviewer <姓名>] [--note <说明>] [--json]
+ *   node scripts/project-ctl.mjs authorize-direct --dir <proj> --script-locked --direct-note <用户直出指令> [--authorized-by <授权人>] [--script-evidence <锁定文稿>] [--json]
+ *   node scripts/project-ctl.mjs advance --dir <proj> --to <stage> [--evidence <文件>] [--human-approved] [--reviewer <姓名>] [--note <说明>] [--express-direct --script-locked --direct-note <用户直出指令>] [--json]
  *   node scripts/project-ctl.mjs verify-boundary --dir <proj> [--export-dir <子目录>] [--json]
  */
 import fs from 'node:fs';
@@ -106,24 +110,168 @@ function withProjectLock(projDir, fn, fsMod = fs) {
   }
 }
 
+function createDefaultExpressDirectAuth() {
+  return {
+    authorized: false,
+    script_locked: false,
+    authorized_by: '',
+    user_instruction: '',
+    script_evidence: null,
+    authorized_at: null,
+  };
+}
+
+export function hasValidExpressDirectAuth(record) {
+  const auth = record?.express_direct_auth;
+  return Boolean(
+    record?.tier === 'express' &&
+    auth &&
+    auth.authorized === true &&
+    auth.script_locked === true &&
+    typeof auth.user_instruction === 'string' &&
+    auth.user_instruction.trim().length >= 4
+  );
+}
+
+function parseBoolFlag(val) {
+  if (typeof val === 'boolean') return val;
+  if (typeof val === 'string') {
+    const lower = val.trim().toLowerCase();
+    if (lower === 'true' || lower === '1') return true;
+    if (lower === 'false' || lower === '0' || lower === '') return false;
+  }
+  return Boolean(val);
+}
+
+function resolveEvidenceObject(evidenceInput, projDir, { platform = process.platform, fsMod = fs } = {}) {
+  const evAbs = path.isAbsolute(evidenceInput) ? path.resolve(evidenceInput) : path.resolve(projDir, evidenceInput);
+  const symCheck = findSymlinkOrJunctionInside(evAbs, projDir, { platform, fsMod });
+  if (isInsideDir(evAbs, projDir, { platform, fsMod }) && !symCheck.ok) {
+    return {
+      ok: false,
+      code: 'UNSAFE_EVIDENCE_PATH',
+      error: `证据路径包含项目内符号链接或目录联接：${symCheck.offendingPath}`,
+    };
+  }
+  if (!fsMod.existsSync(evAbs) || !fsMod.statSync(evAbs).isFile()) {
+    return {
+      ok: false,
+      code: 'EVIDENCE_NOT_FOUND',
+      error: `证据文件不存在或不是普通文件：${evAbs}`,
+    };
+  }
+  const insideProj = isInsideDir(evAbs, projDir, { platform, fsMod });
+  const evReal = insideProj ? resolvePathSafe(evAbs, fsMod) : evAbs;
+  return {
+    ok: true,
+    evidence: {
+      path: insideProj
+        ? path.relative(projDir, evReal).split(path.sep).join('/')
+        : evAbs,
+      sha256: sha256File(evAbs, fsMod),
+      sizeBytes: fsMod.statSync(evAbs).size,
+    },
+  };
+}
+
+function validateAndBuildExpressDirectAuth(
+  record,
+  { scriptLocked = false, directNote = '', authorizedBy = '', scriptEvidence = '' },
+  projDir,
+  { platform = process.platform, fsMod = fs } = {}
+) {
+  if (record.tier !== 'express') {
+    return {
+      ok: false,
+      exitCode: EXIT_GATE_FAIL,
+      code: 'DIRECT_RENDER_TIER_FORBIDDEN',
+      error: `仅 Express 快产档允许登记直出技术推进授权（当前项目档位为 ${record.tier}）；Flagship 精品档必须完成 keyframes 人工审图确认。`,
+    };
+  }
+  if (parseBoolFlag(scriptLocked) !== true) {
+    return {
+      ok: false,
+      exitCode: EXIT_GATE_FAIL,
+      code: 'DIRECT_RENDER_SCRIPT_LOCK_REQUIRED',
+      error: 'Express 直出技术推进授权必须显式确认文稿已锁（请传 --script-locked）。',
+    };
+  }
+  const cleanNote = String(directNote || '').trim();
+  if (cleanNote.length < 4) {
+    return {
+      ok: false,
+      exitCode: EXIT_GATE_FAIL,
+      code: 'DIRECT_RENDER_NOTE_REQUIRED',
+      error: 'Express 直出技术推进授权必须提供可审计的 --direct-note（至少 4 个字符，记录用户明确要求直接出片的指令依据）。',
+    };
+  }
+  const cleanAuthor = String(authorizedBy || '').trim() || 'user-explicit';
+  const noteLeaks = scanTextForBoundaryLeaks(`${cleanNote}\n${cleanAuthor}`, PROJECT_RECORD_FILE);
+  if (noteLeaks.length > 0) {
+    return {
+      ok: false,
+      exitCode: EXIT_GATE_FAIL,
+      code: 'BOUNDARY_CHECK_FAILED',
+      error: '直出授权字段中包含疑似密钥或非占位符本机私有路径，已拦截写入。',
+      findings: noteLeaks,
+    };
+  }
+
+  let resolvedScriptEv = record.express_direct_auth?.script_evidence || record.stages?.brief?.evidence || null;
+  if (scriptEvidence && String(scriptEvidence).trim()) {
+    const evRes = resolveEvidenceObject(String(scriptEvidence).trim(), projDir, { platform, fsMod });
+    if (!evRes.ok) {
+      return {
+        ok: false,
+        exitCode: EXIT_GATE_FAIL,
+        code: evRes.code,
+        error: evRes.error,
+      };
+    }
+    resolvedScriptEv = evRes.evidence;
+  }
+
+  return {
+    ok: true,
+    auth: {
+      authorized: true,
+      script_locked: true,
+      authorized_by: cleanAuthor,
+      user_instruction: cleanNote,
+      script_evidence: resolvedScriptEv,
+      authorized_at: new Date().toISOString(),
+    },
+  };
+}
+
 function computeStatusSummary(record) {
   const currentStage = record.stage;
   const curIdx = STAGES.indexOf(currentStage);
   const currentMeta = record.stages?.[currentStage] || { technical_passed: false, human_approved: false };
   const keyframesApproved = Boolean(record.stages?.keyframes?.human_approved);
+  const expressDirectAuthorized = hasValidExpressDirectAuth(record);
   const draftTechOk = Boolean(record.stages?.draft_ready?.technical_passed);
   const draftHumanOk = Boolean(record.stages?.draft_ready?.human_approved);
 
-  const deliveryReady = currentStage === 'draft_ready' && keyframesApproved && draftTechOk && draftHumanOk;
+  const keyframesGateSatisfied = keyframesApproved || expressDirectAuthorized;
+  const deliveryReady = currentStage === 'draft_ready' && keyframesGateSatisfied && draftTechOk && draftHumanOk;
   const nextStage = curIdx >= 0 && curIdx + 1 < STAGES.length ? STAGES[curIdx + 1] : null;
 
   let nextAction = '';
   if (deliveryReady) {
     nextAction = '草稿包已通过技术校验与人工确认，请由创作者本人前往目标平台手动审看并发布（本工具绝不自动发布）。';
   } else if (currentStage === 'draft_ready' && !draftHumanOk) {
-    nextAction = '当前仅完成技术校验，请人工完整审看成片与音画后执行 advance --to draft_ready --human-approved 确认。';
+    nextAction = expressDirectAuthorized && !keyframesApproved
+      ? 'Express 直出路径已完成全部技术校验（未经过人工审看，delivery_ready=false）；请创作者完整审看成片与音画后执行 advance --to draft_ready --human-approved 确认。'
+      : '当前仅完成技术校验，请人工完整审看成片与音画后执行 advance --to draft_ready --human-approved 确认。';
   } else if (currentStage === 'keyframes' && !keyframesApproved) {
-    nextAction = '关键帧已技术验真，请人工逐张审图确认排版/可读性后再推进至 render。';
+    if (expressDirectAuthorized) {
+      nextAction = '关键帧已技术验真，且已登记 Express 直出显式授权（keyframes.human_approved 保持 false）；准备 render 产出物后可运行 advance --to render --evidence <文件> 继续技术推进。';
+    } else if (record.tier === 'express') {
+      nextAction = '关键帧已技术验真：请人工逐张审图后执行 advance --to keyframes --human-approved；若文稿已锁且用户明确要求直接出片，须先运行 authorize-direct --script-locked --direct-note "<用户指令>" 显式登记授权后再推进至 render。';
+    } else {
+      nextAction = '关键帧已技术验真，Flagship 档必须人工逐张审图确认排版/可读性（advance --to keyframes --human-approved）后方可推进至 render。';
+    }
   } else if (nextStage) {
     nextAction = `准备下一阶段 ${nextStage} 的产出物后运行 advance --to ${nextStage}。`;
   }
@@ -138,6 +286,8 @@ function computeStatusSummary(record) {
     technical_passed: Boolean(currentMeta.technical_passed),
     human_approved: Boolean(currentMeta.human_approved),
     keyframes_human_approved: keyframesApproved,
+    express_direct_authorized: expressDirectAuthorized,
+    express_direct_auth: record.express_direct_auth || createDefaultExpressDirectAuth(),
     delivery_ready: deliveryReady,
     auto_publish_allowed: false,
     next_stage: nextStage,
@@ -217,6 +367,7 @@ export function initProject({
       lockedAt: structureId || skinId ? now : null,
       history: [],
     },
+    express_direct_auth: createDefaultExpressDirectAuth(),
     stage: 'brief',
     stages,
     publish_policy: {
@@ -297,6 +448,47 @@ export function lockProjectStyle({
   }, fsMod);
 }
 
+export function authorizeDirectRender({
+  dir,
+  scriptLocked = false,
+  directNote = '',
+  authorizedBy = '',
+  scriptEvidence = '',
+  fsMod = fs,
+  platform = process.platform,
+} = {}) {
+  if (!dir) {
+    const err = new Error('缺少 --dir 项目目录');
+    err.code = 'BAD_INPUT';
+    throw err;
+  }
+  const projDir = resolvePathSafe(dir, fsMod);
+  const recordPath = path.join(projDir, PROJECT_RECORD_FILE);
+
+  return withProjectLock(projDir, () => {
+    const record = readJsonFile(recordPath, fsMod);
+    const authRes = validateAndBuildExpressDirectAuth(
+      record,
+      { scriptLocked, directNote, authorizedBy, scriptEvidence },
+      projDir,
+      { platform, fsMod }
+    );
+    if (!authRes.ok) {
+      return authRes;
+    }
+    record.express_direct_auth = authRes.auth;
+    record.updated_at = authRes.auth.authorized_at;
+    writeJsonAtomic(recordPath, record, fsMod);
+    return {
+      ok: true,
+      exitCode: EXIT_OK,
+      action: 'authorize-direct',
+      recordPath,
+      ...computeStatusSummary(record),
+    };
+  }, fsMod);
+}
+
 export function advanceProjectStage({
   dir,
   to,
@@ -304,6 +496,11 @@ export function advanceProjectStage({
   humanApproved = false,
   reviewer = '',
   note = '',
+  expressDirect = false,
+  scriptLocked = false,
+  directNote = '',
+  authorizedBy = '',
+  scriptEvidence = '',
   fsMod = fs,
   platform = process.platform,
 } = {}) {
@@ -330,6 +527,21 @@ export function advanceProjectStage({
 
   const projDir = resolvePathSafe(dir, fsMod);
   const recordPath = path.join(projDir, PROJECT_RECORD_FILE);
+  const wantExpressDirect = parseBoolFlag(expressDirect);
+  const hasPartialDirectFields =
+    parseBoolFlag(scriptLocked) ||
+    Boolean(String(directNote || '').trim()) ||
+    Boolean(String(scriptEvidence || '').trim()) ||
+    Boolean(String(authorizedBy || '').trim());
+
+  if (!wantExpressDirect && hasPartialDirectFields) {
+    return {
+      ok: false,
+      exitCode: EXIT_GATE_FAIL,
+      code: 'EXPRESS_DIRECT_FLAG_REQUIRED',
+      error: '在 advance 中附带直出授权字段时，必须显式传入 --express-direct --script-locked --direct-note "<用户指令>"（或先运行 authorize-direct 子命令）。',
+    };
+  }
 
   return withProjectLock(projDir, () => {
     const record = readJsonFile(recordPath, fsMod);
@@ -341,6 +553,25 @@ export function advanceProjectStage({
         code: 'CORRUPT_STAGE',
         error: `当前记录阶段非法：${record.stage}`,
       };
+    }
+
+    let pendingDirectAuth = null;
+    if (wantExpressDirect) {
+      const authRes = validateAndBuildExpressDirectAuth(
+        record,
+        {
+          scriptLocked,
+          directNote,
+          authorizedBy: authorizedBy || reviewer || '',
+          scriptEvidence,
+        },
+        projDir,
+        { platform, fsMod }
+      );
+      if (!authRes.ok) {
+        return authRes;
+      }
+      pendingDirectAuth = authRes.auth;
     }
 
     // 允许：1) 推进到下一个阶段；2) 对当前或已完成阶段补充人工批准或刷新证据；禁止跳级
@@ -376,41 +607,35 @@ export function advanceProjectStage({
       };
     }
 
-    // 进入 render 前，关键帧必须已获人工确认（除非仍在补录 keyframes 阶段）
-    if (targetStage === 'render' && !record.stages?.keyframes?.human_approved) {
+    // 进入 render 前：常规路径与 Flagship 档必须完成关键帧人工审看；
+    // Express 档仅在显式登记可审计的「文稿已锁 + 用户明确要求直接出片」授权后，允许继续推进技术校验（不伪造 keyframes.human_approved）
+    const effectiveDirectAuth = pendingDirectAuth
+      ? record.tier === 'express'
+      : hasValidExpressDirectAuth(record);
+    if (targetStage === 'render' && !record.stages?.keyframes?.human_approved && !effectiveDirectAuth) {
+      const errMsg = record.tier === 'express'
+        ? '推进至 render 前，必须先完成关键帧人工审看确认（advance --to keyframes --human-approved）；若文稿已锁且用户明确要求直接出片，请先运行 authorize-direct --script-locked --direct-note "<用户指令>" 显式登记授权'
+        : '推进至 render 前，Flagship 精品档必须先完成关键帧人工审看确认（请先运行 advance --to keyframes --human-approved）';
       return {
         ok: false,
         exitCode: EXIT_GATE_FAIL,
         code: 'KEYFRAMES_HUMAN_APPROVAL_REQUIRED',
-        error: '推进至 render 前，必须先完成关键帧人工审看确认（请先运行 advance --to keyframes --human-approved）',
+        error: errMsg,
       };
     }
 
     let evidenceObj = record.stages?.[targetStage]?.evidence || null;
     if (evidence) {
-      const evAbs = path.isAbsolute(evidence) ? path.resolve(evidence) : path.resolve(projDir, evidence);
-      const symCheck = findSymlinkOrJunctionInside(evAbs, projDir, { platform, fsMod });
-      if (isInsideDir(evAbs, projDir, { platform, fsMod }) && !symCheck.ok) {
+      const evRes = resolveEvidenceObject(evidence, projDir, { platform, fsMod });
+      if (!evRes.ok) {
         return {
           ok: false,
           exitCode: EXIT_GATE_FAIL,
-          code: 'UNSAFE_EVIDENCE_PATH',
-          error: `证据路径包含项目内符号链接或目录联接：${symCheck.offendingPath}`,
+          code: evRes.code,
+          error: evRes.error,
         };
       }
-      if (!fsMod.existsSync(evAbs) || !fsMod.statSync(evAbs).isFile()) {
-        return {
-          ok: false,
-          exitCode: EXIT_GATE_FAIL,
-          code: 'EVIDENCE_NOT_FOUND',
-          error: `证据文件不存在或不是普通文件：${evAbs}`,
-        };
-      }
-      evidenceObj = {
-        path: isInsideDir(evAbs, projDir, { platform, fsMod }) ? path.relative(projDir, evAbs).split(path.sep).join('/') : evAbs,
-        sha256: sha256File(evAbs, fsMod),
-        sizeBytes: fsMod.statSync(evAbs).size,
-      };
+      evidenceObj = evRes.evidence;
     } else if (EVIDENCE_REQUIRED_STAGES.has(targetStage) && !evidenceObj) {
       return {
         ok: false,
@@ -420,11 +645,31 @@ export function advanceProjectStage({
       };
     }
 
+    // 推进至 draft_ready 时强制执行密钥、私有路径、内部软链与受限字体边界扫描（任何档位与授权均不可绕过）
+    if (targetStage === 'draft_ready') {
+      const boundaryRes = verifyProjectBoundary({ dir: projDir, fsMod, platform });
+      if (!boundaryRes.ok) {
+        return {
+          ok: false,
+          exitCode: EXIT_GATE_FAIL,
+          code: 'BOUNDARY_CHECK_FAILED',
+          error: '推进至 draft_ready 前项目隐私与许可证边界扫描未通过（检测到疑似密钥、私有绝对路径、越权软链或受限字体）',
+          findings: boundaryRes.findings,
+        };
+      }
+    }
+
+    if (pendingDirectAuth) {
+      record.express_direct_auth = pendingDirectAuth;
+    } else if (!record.express_direct_auth) {
+      record.express_direct_auth = createDefaultExpressDirectAuth();
+    }
+
     const now = new Date().toISOString();
     const prevMeta = record.stages[targetStage] || {};
     record.stages[targetStage] = {
       technical_passed: true,
-      human_approved: Boolean(humanApproved || prevMeta.human_approved),
+      human_approved: Boolean(parseBoolFlag(humanApproved) || prevMeta.human_approved),
       evidence: evidenceObj,
       reviewer: reviewer ? String(reviewer).trim() : (prevMeta.reviewer || ''),
       note: note ? String(note).trim() : (prevMeta.note || ''),
@@ -576,11 +821,12 @@ function printHelp() {
       '用法：node scripts/project-ctl.mjs <子命令> [参数]',
       '',
       '子命令：',
-      '  init            初始化项目与诚实状态机（写入 director-project.json）',
-      '  status          查看项目当前阶段、技术/人工确认状态与下一步建议',
-      '  lock-style      显式锁定或修订 structure/skin/engine 并记录历史',
-      '  advance         推进阶段（brief -> breakdown -> plan -> keyframes -> render -> audio_qa -> draft_ready；禁 published）',
-      '  verify-boundary 扫描项目或导出目录，拦截越权软链、私有绝对路径、密钥片段与受限字体文件',
+      '  init             初始化项目与诚实状态机（写入 director-project.json）',
+      '  status           查看项目当前阶段、技术/人工确认状态与下一步建议',
+      '  lock-style       显式锁定或修订 structure/skin/engine 并记录历史',
+      '  authorize-direct 仅 Express 档：显式登记「文稿已锁 + 用户明确要求直接出片」可审计授权（不伪造 human_approved）',
+      '  advance          推进阶段（brief -> breakdown -> plan -> keyframes -> render -> audio_qa -> draft_ready；禁 published）',
+      '  verify-boundary  扫描项目或导出目录，拦截越权软链、私有绝对路径、密钥片段与受限字体文件',
     ].join('\n')
   );
 }
@@ -588,7 +834,9 @@ function printHelp() {
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   try {
-    const { flags, positional } = parseCliArgs(process.argv.slice(2), { booleanFlags: ['human-approved'] });
+    const { flags, positional } = parseCliArgs(process.argv.slice(2), {
+      booleanFlags: ['human-approved', 'express-direct', 'script-locked'],
+    });
     const cmd = positional[0];
     if (flags.help || !cmd) {
       printHelp();
@@ -606,7 +854,7 @@ if (isMain) {
         skinId: flags.skin || '',
         platformName: flags.platform || 'douyin',
         aspectRatio: flags['aspect-ratio'] || '',
-        force: Boolean(flags.force),
+        force: parseBoolFlag(flags.force),
       });
     } else if (cmd === 'status') {
       res = getProjectStatus({ dir: flags.dir });
@@ -618,14 +866,27 @@ if (isMain) {
         engine: flags.engine || '',
         reason: flags.reason || '',
       });
+    } else if (cmd === 'authorize-direct') {
+      res = authorizeDirectRender({
+        dir: flags.dir,
+        scriptLocked: parseBoolFlag(flags['script-locked']),
+        directNote: flags['direct-note'] || '',
+        authorizedBy: flags['authorized-by'] || flags.reviewer || '',
+        scriptEvidence: flags['script-evidence'] || '',
+      });
     } else if (cmd === 'advance') {
       res = advanceProjectStage({
         dir: flags.dir,
         to: flags.to,
         evidence: flags.evidence || '',
-        humanApproved: Boolean(flags['human-approved']),
+        humanApproved: parseBoolFlag(flags['human-approved']),
         reviewer: flags.reviewer || '',
         note: flags.note || '',
+        expressDirect: parseBoolFlag(flags['express-direct']),
+        scriptLocked: parseBoolFlag(flags['script-locked']),
+        directNote: flags['direct-note'] || '',
+        authorizedBy: flags['authorized-by'] || '',
+        scriptEvidence: flags['script-evidence'] || '',
       });
     } else if (cmd === 'verify-boundary') {
       res = verifyProjectBoundary({
