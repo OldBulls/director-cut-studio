@@ -56,7 +56,7 @@ director-cut-studio/
 │   ├── project-ctl.mjs       # 项目初始化、风格锁、Express 直出授权、直调门禁状态机与边界扫描
 │   ├── ref-breakdown.mjs     # 参考视频拆解（含 14 维 craft_anatomy）、合规校验与 Markdown 导出
 │   ├── flywheel-digest.mjs   # 零内置 HTTP 调用的三源离线深看拆片（配额与地址双层守卫）
-│   ├── component-recommender.mjs # 产品简报转分镜需求单（build-brief）与官方 42+157 只读推荐（recommend）
+│   ├── component-recommender.mjs # 产品简报转分镜需求单（build-brief）与官方 46+157 只读推荐（recommend）
 │   ├── component-gate.mjs    # 七步强校验门禁（哈希白名单、产品 A/B-Roll 证据、许可等值与 Apache 署名）
 │   └── keyframe-manifest.mjs # 关键帧/接缝清单、SHA-256 校验与可选 FFmpeg 网格图
 └── tests/                    # Node 原生 node:test 跨平台单元测试与合规自检

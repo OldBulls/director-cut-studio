@@ -45,4 +45,4 @@
 ## 4. 使用与扩展边界
 
 - **选型门禁联动**：纯知识口播项目运行 `node scripts/component-gate.mjs check --mode legacy-knowledge --manifest <storyboard.json> --catalog assets/mechanisms/catalog.json --json` 时，门禁会先核验本目录的 Canonical JSON SHA-256 位于官方白名单内，再核查每段 Top-3 候选理由、连续重复上限与许可 1:1 等值。
-- **官方白名单边界**：产品口播项目（默认 `--mode product-ab-roll`）须传入官方 42 条组件目录（`v0.5.0`）与 157 张镜头卡索引；Phase 1 关闭自定义未登记目录与 `custom-authored` 直通，任何新镜头需求均按脱敏规范记入人工组件研发需求池，绝不混入未经确权的第三方素材或非商用代码。
+- **官方白名单边界**：产品口播项目（默认 `--mode product-ab-roll`）须传入官方 46 条组件目录（`v0.6.0`，兼容 `v0.5.0` 42 条）与 157 张镜头卡索引；Phase 1 关闭自定义未登记目录与 `custom-authored` 直通，任何新镜头需求均按脱敏规范记入人工组件研发需求池，绝不混入未经确权的第三方素材或非商用代码。

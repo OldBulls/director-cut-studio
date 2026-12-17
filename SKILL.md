@@ -60,7 +60,7 @@ node <skill-dir>/scripts/ref-breakdown.mjs validate --file <proj>/reference-brea
 node <skill-dir>/scripts/ref-breakdown.mjs export-md --file <proj>/reference-breakdown.json --out <proj>/reference-breakdown.md --json
 
 # 4. 分镜规划（plan）与真实关键帧（keyframes）组件选型/去重/许可证白名单门禁
-# 产品口播默认模式（product-ab-roll，使用官方 42 组件 + 157 镜头卡 + product-brief）
+# 产品口播默认模式（product-ab-roll，使用官方 46 组件 + 157 镜头卡 + product-brief）
 node <skill-dir>/scripts/component-recommender.mjs build-brief --product-brief <proj>/product-brief.json --script-timeline <proj>/script-timeline.json --out <proj>/storyboard-brief.json --json
 node <skill-dir>/scripts/component-recommender.mjs recommend --brief <proj>/storyboard-brief.json --catalog <video-components>/catalog.json --shot-index <video-components>/shot-cards-index.json --emit-manifest-draft <proj>/storyboard-manifest.json --json
 node <skill-dir>/scripts/component-gate.mjs check --manifest <proj>/storyboard-manifest.json --product-brief <proj>/product-brief.json --catalog <video-components>/catalog.json --shot-index <video-components>/shot-cards-index.json --stage plan --json
@@ -77,8 +77,8 @@ node <skill-dir>/scripts/keyframe-manifest.mjs sheet --video <proj>/preview.mp4 
 
 ## 5. 四层动态模板选型与官方资产白名单边界
 
-- **拒绝整片焊死的固定套模**：每次按「内容意图标签 + 目标平台画幅 + 近期轮换防重」从 **L1 叙事结构**（`assets/structures/` 5 套，含通用产品七拍 `product-value-ab-roll`）× **L2 参数化静音机制与镜头卡**（纯知识内置 12 条或官方 42 组件 + 157 镜头卡，均受 `assets/official-catalog-hashes.json` Canonical JSON SHA-256 白名单验真）× **L3 去品牌皮肤 Tokens**（`assets/skins/` 4 套，仅引用系统或 `SIL OFL` 开源字体名）× **L4 平台规格**动态组合。
-- **Phase 1 静态资产边界**：门禁强制要求显式传入经官方哈希白名单验真的 `--catalog`（产品模式配官方 42 目录 + 157 镜头卡索引），全局关闭未登记的 `custom-authored` 直通，并在通过时输出 `required_attributions[]` 保护 Apache-2.0 署名完整。
+- **拒绝整片焊死的固定套模**：每次按「内容意图标签 + 目标平台画幅 + 近期轮换防重」从 **L1 叙事结构**（`assets/structures/` 5 套，含通用产品七拍 `product-value-ab-roll`）× **L2 参数化静音机制与镜头卡**（纯知识内置 12 条或官方 46 组件 + 157 镜头卡，均受 `assets/official-catalog-hashes.json` Canonical JSON SHA-256 白名单验真）× **L3 去品牌皮肤 Tokens**（`assets/skins/` 4 套，仅引用系统或 `SIL OFL` 开源字体名）× **L4 平台规格**动态组合。
+- **Phase 1 静态资产边界**：门禁强制要求显式传入经官方哈希白名单验真的 `--catalog`（产品模式配官方 46 目录 + 157 镜头卡索引，兼容旧 42 目录），全局关闭未登记的 `custom-authored` 直通，并在通过时输出 `required_attributions[]` 保护 Apache-2.0 署名完整。
 
 ## 6. 参考分册按需导航（`references/`）
 

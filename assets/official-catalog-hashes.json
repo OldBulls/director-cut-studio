@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "version": "0.2.0",
-  "generatedAt": "2026-12-16",
+  "version": "0.3.0",
+  "generatedAt": "2026-12-17",
   "trustedCatalogs": [
     {
       "id": "dcs-builtin-mechanisms-12",
@@ -10,6 +10,17 @@
       "itemCount": 12,
       "canonicalSha256": "652de5a8b066f5eb92000fc802a23c3dde5092109e689f27853549916afef400",
       "allowedModes": [
+        "legacy-knowledge"
+      ]
+    },
+    {
+      "id": "dsbot-hive-video-components-46",
+      "kind": "official-46",
+      "version": "0.6.0",
+      "itemCount": 46,
+      "canonicalSha256": "505414022483c41863dfc5c7ec798b8265f2a92e41ccb97b8f0dfbee7e3ab771",
+      "allowedModes": [
+        "product-ab-roll",
         "legacy-knowledge"
       ]
     },

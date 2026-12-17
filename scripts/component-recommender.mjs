@@ -3,7 +3,7 @@
  * director-cut-studio: Phase 1 确定性只读组件推荐器（build-brief + recommend）
  *
  * - 零第三方依赖，纯 Node.js >=22.19 内置模块，零代码执行，零网络请求；
- * - 仅消费经 Canonical JSON SHA-256 白名单验真的官方 42 条组件目录 + 157 张镜头卡索引；
+ * - 仅消费经 Canonical JSON SHA-256 白名单验真的官方组件目录（v0.6.0 / 46 条，兼容 v0.5.0 / 42 条）+ 157 张镜头卡索引；
  * - build-brief：校验 product-brief + script-timeline，执行 7 拍 / 核心 4 拍单调 DP 与确定性 item_count/密度公式；
  * - recommend：执行 H0–H4 五道硬过滤 + 五维确定性打分 + 同角色近失池 Top-3 回填，原样保留官方 license 与 attribution。
  */
@@ -353,7 +353,7 @@ function loadUnifiedOfficialPool({ catalogPath, shotIndexPath, env = process.env
       ok: false,
       exitCode: EXIT_GATE_FAIL,
       code: 'OFFICIAL_CATALOG_MISSING',
-      error: `未找到官方 42 条组件目录：${paths.catalogPath}（来源：${paths.source}）`,
+      error: `未找到官方组件目录：${paths.catalogPath}（来源：${paths.source}）`,
     };
   }
   if (!fsMod.existsSync(paths.shotIndexPath)) {
@@ -380,7 +380,7 @@ function loadUnifiedOfficialPool({ catalogPath, shotIndexPath, env = process.env
       ok: false,
       exitCode: EXIT_GATE_FAIL,
       code: 'RECOMMEND_REQUIRES_FULL_42_CATALOG',
-      error: 'component-recommender recommend 必须使用官方 42 条组件目录（v0.5.0），禁止传入内置 12 条知识机制目录',
+      error: 'component-recommender recommend 必须使用官方完整组件目录（v0.6.0 / 46 条，兼容 v0.5.0 / 42 条），禁止传入内置 12 条知识机制目录',
     };
   }
 
@@ -402,7 +402,7 @@ function loadUnifiedOfficialPool({ catalogPath, shotIndexPath, env = process.env
     pool.push({
       id: c.id,
       name: c.name,
-      source: 'official-catalog-42',
+      source: `official-catalog-${rawComponents.length}`,
       license: c.license,
       attribution: c.provenance?.attribution || '',
       supersededBy: c.supersededBy || null,

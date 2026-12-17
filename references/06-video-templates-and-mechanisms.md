@@ -40,7 +40,7 @@
    - **竖屏 `9:16`（抖音/视频号/小红书视频）**：单行字幕 `≤ 14` 字无尾标点；遵循 `20:9` 裁切与交互避让安全区（顶留 `≥ 130px`、底留 `≥ 380px`、右侧留出点赞评论图标避让带）；
    - **横屏 `16:9`（B 站/YouTube）**：单行字幕 `≤ 20` 字无尾标点；核心图文避开右下角时长角标区（`420×220`）并尽量收在中央 `4:3` 网格可见安全区内；
    - **全平台纯净铁律**：**严禁在画内绘制底部/顶部播放进度条或常驻章节黑框**；所有章节切点同步生成独立的 `native-chapters.json`（第 1 段必须从 `0` 秒开始）。
-4. **逐段核对 6 类标准路由并选 L2 机制过门禁**：L1 结构的 `allowedRoutes` 与分镜 `visual_route` 统一采用 `parametric-code / real_capture / official_evidence / sourced_chart / real_footage / optional_gen_media` 六值枚举；对 `parametric-code` 段结合 `visible_action` 检索比较 Top-3 候选，遵守同机制连续不超过 2 段、总占比不超过 `45%` 的多样性约束；产品项目跑默认 `product-ab-roll` 模式（官方 42 目录 + 157 镜头卡 + `--product-brief`），纯知识项目跑 `--mode legacy-knowledge --catalog assets/mechanisms/catalog.json`。
+4. **逐段核对 6 类标准路由并选 L2 机制过门禁**：L1 结构的 `allowedRoutes` 与分镜 `visual_route` 统一采用 `parametric-code / real_capture / official_evidence / sourced_chart / real_footage / optional_gen_media` 六值枚举；对 `parametric-code` 段结合 `visible_action` 检索比较 Top-3 候选，遵守同机制连续不超过 2 段、总占比不超过 `45%` 的多样性约束；产品项目跑默认 `product-ab-roll` 模式（官方 46 目录 + 157 镜头卡 + `--product-brief`，兼容旧 42 目录），纯知识项目跑 `--mode legacy-knowledge --catalog assets/mechanisms/catalog.json`。
 
 ## 3. 「重点成片 → 需求沉淀」与官方白名单边界
 

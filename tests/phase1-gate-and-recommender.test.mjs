@@ -1369,4 +1369,63 @@ test('phase1: 官方 42+157 端到端推荐、门禁、project-ctl 防伪装与 
   assert.ok(malAdv.errors.some((e) => e.code === 'CLAIM_REF_NOT_FOUND_IN_BRIEF'));
   assert.equal(fs.readFileSync(path.join(malProjDir, PROJECT_RECORD_FILE), 'utf8'), beforeMalRec);
   assert.equal(JSON.parse(beforeMalRec).stage, 'breakdown');
+
+  // W448: 验证官方 46 目录（v0.6.0）新增 4 个自编 MIT 组件通过门禁与推荐器 3D 高密过滤
+  const catDoc = JSON.parse(fs.readFileSync(cat42, 'utf8'));
+  if (catDoc.components.length >= 46) {
+    assert.equal(v04.catalogId, 'dsbot-hive-video-components-46');
+    assert.equal(v04.catalogCount, 46);
+    const w448Manifest = JSON.parse(fs.readFileSync(path.join(tmp, 'defuddle-manifest.json'), 'utf8'));
+    w448Manifest.segments[0].selected_mechanism_id = 'original-p1-card-wall-backdrop';
+    w448Manifest.segments[0].candidates[0] = {
+      id: 'original-p1-card-wall-backdrop',
+      name: '透视慢滚多卡背景墙（CardWallBackdrop）',
+      source: 'official-catalog-46',
+      license: 'MIT',
+      decision: 'selected',
+      reason: '透视慢漂背景墙配合径向磨砂护眼，开场三秒建立产品多模块视觉空间',
+    };
+    w448Manifest.segments[1].selected_mechanism_id = 'original-p1-big-number-highlight';
+    w448Manifest.segments[1].candidates[0] = {
+      id: 'original-p1-big-number-highlight',
+      name: '色块大数字高亮卡（BigNumberHighlight）',
+      source: 'official-catalog-46',
+      license: 'MIT',
+      decision: 'selected',
+      reason: '高对比色块大数字与底部诚实口径注记直观兑现手工清洗耗时代价',
+    };
+    w448Manifest.segments[3].selected_mechanism_id = 'original-p1-node-converge-flow';
+    w448Manifest.segments[3].candidates[0] = {
+      id: 'original-p1-node-converge-flow',
+      name: '多源节点汇流拓扑图（NodeConvergeFlow）',
+      source: 'official-catalog-46',
+      license: 'MIT',
+      decision: 'selected',
+      reason: '多源节点经贝塞尔曲线汇入离线中枢，清晰表达结构汇聚转折',
+    };
+    w448Manifest.segments[6].selected_mechanism_id = 'original-p1-step-pill-progress';
+    w448Manifest.segments[6].candidates[0] = {
+      id: 'original-p1-step-pill-progress',
+      name: '安全区步骤胶囊指示器（StepPillProgress）',
+      source: 'official-catalog-46',
+      license: 'MIT',
+      decision: 'selected',
+      reason: '离散安全区步骤胶囊收束三步离线核验路径，结尾清晰定格便于保存',
+    };
+    const w448Path = path.join(tmp, 'w448-four-new-manifest.json');
+    writeJson(w448Path, w448Manifest);
+    const w448Gate = runComponentGate({
+      manifestPath: w448Path,
+      productBriefPath: pb,
+      catalogPath: cat42,
+      shotIndexPath: idx157,
+    });
+    assert.equal(w448Gate.ok, true, JSON.stringify(w448Gate.errors));
+    assert.equal(w448Gate.catalogId, 'dsbot-hive-video-components-46');
+    assert.equal(w448Gate.catalogCount, 46);
+    assert.ok(
+      denseRec.top3.every((c) => c.id !== 'original-p1-card-wall-backdrop'),
+      '高密文本段不得推荐带 3D 透视的 original-p1-card-wall-backdrop'
+    );
+  }
 });
