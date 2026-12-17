@@ -18,7 +18,7 @@
       "kind": "official-46",
       "version": "0.6.0",
       "itemCount": 46,
-      "canonicalSha256": "505414022483c41863dfc5c7ec798b8265f2a92e41ccb97b8f0dfbee7e3ab771",
+      "canonicalSha256": "f42436fca37f6b9d4b431c2925643a051a68ba88230fa993fc3f7c16a503ab3f",
       "allowedModes": [
         "product-ab-roll",
         "legacy-knowledge"

@@ -1240,7 +1240,7 @@ test('phase1: component-gate 强制 --catalog、Canonical JSON 哈希白名单�
   assert.ok(thirdPartyRes.errors.some((e) => e.code === 'CATALOG_THIRD_PARTY_MEDIA_BLOCKED'));
 });
 
-test('phase1: 官方 42+157 端到端推荐、门禁、project-ctl 防伪装与 Apache 署名校验（检测到官方资产时执行）', (t) => {
+test('phase1: 官方 46+157 端到端推荐、门禁、project-ctl 防伪装、新 4 组件与 Apache 署名校验（检测到官方资产时执行）', (t) => {
   const vcDir = findOfficialVcDir();
   if (!vcDir) {
     t.skip('Standalone run without dsbot-hive templates/video-components; full cross-skill checks run via V-01..V-17');
@@ -1254,13 +1254,21 @@ test('phase1: 官方 42+157 端到端推荐、门禁、project-ctl 防伪装与 
   const idx157 = path.join(vcDir, 'shot-cards-index.json');
   const pb = path.join(tmp, 'defuddle-brief.json');
 
-  // Recommender determinism + high_text_density 3D block & pip_state hidden
+  // Builtin-12 catalog rejected by recommender with RECOMMEND_REQUIRES_FULL_CATALOG (+ legacyCode alias)
   const sbPath = path.join(tmp, 'sb8.json');
   buildStoryboardBrief({
     productBriefPath: pb,
     scriptTimelinePath: path.join(tmp, 'defuddle-timeline-8seg.json'),
     outPath: sbPath,
   });
+  const bad12Rec = recommendComponents({
+    briefPath: sbPath,
+    catalogPath: BUILTIN_CATALOG_PATH,
+    shotIndexPath: idx157,
+  });
+  assert.equal(bad12Rec.ok, false);
+  assert.equal(bad12Rec.code, 'RECOMMEND_REQUIRES_FULL_CATALOG');
+  assert.equal(bad12Rec.legacyCode, 'RECOMMEND_REQUIRES_FULL_42_CATALOG');
   const d1 = path.join(tmp, 'draft1.json');
   const d2 = path.join(tmp, 'draft2.json');
   const r1 = recommendComponents({ briefPath: sbPath, catalogPath: cat42, shotIndexPath: idx157, emitManifestDraftPath: d1 });

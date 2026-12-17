@@ -379,8 +379,10 @@ function loadUnifiedOfficialPool({ catalogPath, shotIndexPath, env = process.env
     return {
       ok: false,
       exitCode: EXIT_GATE_FAIL,
-      code: 'RECOMMEND_REQUIRES_FULL_42_CATALOG',
-      error: 'component-recommender recommend 必须使用官方完整组件目录（v0.6.0 / 46 条，兼容 v0.5.0 / 42 条），禁止传入内置 12 条知识机制目录',
+      code: 'RECOMMEND_REQUIRES_FULL_CATALOG',
+      // 保留历史错误码别名便于旧调用方兼容判断
+      legacyCode: 'RECOMMEND_REQUIRES_FULL_42_CATALOG',
+      error: 'component-recommender recommend 必须使用官方完整组件目录（v0.6.0 / 46 条，兼容历史 v0.5.0 / 42 条），禁止传入内置 12 条知识机制目录',
     };
   }
 
@@ -720,7 +722,8 @@ function printHelp() {
     [
       '用法：',
       '  node scripts/component-recommender.mjs build-brief --product-brief <pb.json> --script-timeline <t.json> --out <sb-brief.json> [--json]',
-      '  node scripts/component-recommender.mjs recommend --brief <sb-brief.json> [--catalog <42-catalog.json>] [--shot-index <157-index.json>] [--adoption-stats <stats.json>] [--emit-manifest-draft <draft.json>] [--json]',
+      '  node scripts/component-recommender.mjs recommend --brief <sb-brief.json> [--catalog <46-catalog.json>] [--shot-index <157-index.json>] [--adoption-stats <stats.json>] [--emit-manifest-draft <draft.json>] [--json]',
+      '  说明：--catalog 默认指向官方 46 条组件目录（v0.6.0），同时向后兼容历史 42 条目录（v0.5.0）；禁止传入内置 12 条知识机制目录。',
     ].join('\n')
   );
 }
