@@ -93,3 +93,4 @@ node <skill-dir>/scripts/keyframe-manifest.mjs sheet --video <proj>/preview.mp4 
 | 把控段落张弛、单镜主次、动效停顿、画面清晰可读、声音节制与成片自检 | `references/07-choreography-and-aesthetics.md` |
 | 编写通用产品简报、运行七拍 A/B-Roll 编排与确定性只读组件推荐 | `references/08-ab-roll-product-narrative.md` |
 | 执行收藏夹/参考片 L0 离线深看、配额地址守卫与 14 维审美笔记沉淀 | `references/09-flywheel-cleanroom-sop.md` |
+| 参考片拆解后按需征求豆包 CLI 第二意见（默认关闭，不参与门禁） | `references/10-doubao-cli-second-opinion.md` |

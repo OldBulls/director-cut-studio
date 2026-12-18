@@ -38,7 +38,7 @@ director-cut-studio/
 ├── README.md                 # 本说明文档
 ├── LICENSE                   # MIT License (Copyright (c) 2026 OldBulls)
 ├── THIRD_PARTY_NOTICES.md    # 许可说明与外部工具参考边界
-├── references/               # 01–09 状态门禁、拆解、选型、音频、外部工具、模板、审美、A/B-Roll 与深看飞轮指南
+├── references/               # 01–10 状态门禁、拆解、选型、音频、外部工具、模板、审美、A/B-Roll 与深看飞轮指南
 ├── assets/                   # 叙事结构(5) / 皮肤 Tokens(4) / 自编机制卡(12) / 权重与官方哈希白名单 / 原语(2)
 ├── templates/                # 通用中性产品简报模板（product-brief.generic.json）
 ├── schemas/                  # 3 份结构化模板 + 3 份 Phase 1 校验 Schema

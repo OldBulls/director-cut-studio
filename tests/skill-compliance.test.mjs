@@ -147,21 +147,21 @@ test('skill-compliance: 如 SKILL.md / references / assets 已落盘，同步校
   }
 });
 
-test('skill-compliance: 参考分册数量（01–09）与 README / SKILL 导航索引一致且无已移除技能残留', () => {
+test('skill-compliance: 参考分册数量（01–10）与 README / SKILL 导航索引一致且无已移除技能残留', () => {
   const refDir = path.join(ROOT, 'references');
   assert.ok(fs.existsSync(refDir), '缺少 references/ 目录');
   const refFiles = fs.readdirSync(refDir).filter((ent) => ent.endsWith('.md')).sort();
-  assert.equal(refFiles.length, 9, `references/ 下应恰好有 9 篇 .md 分册（当前 ${refFiles.length} 篇）`);
+  assert.equal(refFiles.length, 10, `references/ 下应恰好有 10 篇 .md 分册（当前 ${refFiles.length} 篇）`);
   assert.deepEqual(
     refFiles.map((f) => f.slice(0, 2)),
-    ['01', '02', '03', '04', '05', '06', '07', '08', '09'],
-    `references/ 分册编号应连续覆盖 01–09：${refFiles.join(', ')}`,
+    ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10'],
+    `references/ 分册编号应连续覆盖 01–10：${refFiles.join(', ')}`,
   );
 
   const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8');
   const skill = fs.readFileSync(path.join(ROOT, 'SKILL.md'), 'utf8');
 
-  assert.match(readme, /01[–-]09/, 'README.md 应写明 references 范围为 01–09');
+  assert.match(readme, /01[–-]10/, 'README.md 应写明 references 范围为 01–10');
   for (const refFile of refFiles) {
     assert.ok(
       skill.includes(`references/${refFile}`),
