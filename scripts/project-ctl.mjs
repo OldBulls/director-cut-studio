@@ -308,6 +308,11 @@ export function isLegacyV05Record(record) {
   return Object.values(stages).every((s) => s?.approval_binding === undefined && s?.evidence_generation === undefined);
 }
 
+function getLegacyUnsignedStages(record) {
+  const stages = record?.stages || {};
+  return STAGES.filter((st) => stages[st]?.human_approved === true);
+}
+
 function upgradeLegacyFieldsInPlace(record) {
   record.qc_policy_version = 2;
   if (!Number.isInteger(record.generation) || record.generation < 1) {
@@ -945,9 +950,6 @@ export function lockProjectStyle({
 
   return withProjectLock(projDir, () => {
     const record = readJsonFile(recordPath, fsMod);
-    if (isLegacyV05Record(record)) {
-      upgradeLegacyFieldsInPlace(record);
-    }
     const now = new Date().toISOString();
     const curIdx = STAGES.indexOf(record.stage);
     const oldStructure = record.style?.structureId || null;
@@ -958,6 +960,19 @@ export function lockProjectStyle({
       (skinId && skinId !== oldSkin) ||
       (engine && engine !== oldEngine)
     );
+    if (isLegacyV05Record(record)) {
+      const unsignedStages = getLegacyUnsignedStages(record);
+      const willClearAllUnsigned = curIdx >= 2 && changed && unsignedStages.every((st) => STAGES.indexOf(st) >= 2);
+      if (unsignedStages.length > 0 && !willClearAllUnsigned) {
+        return {
+          ok: false,
+          exitCode: EXIT_GATE_FAIL,
+          code: 'LEGACY_UNSIGNED_APPROVAL',
+          error: `检测到 v0.5 存量未绑定指纹的历史人工批准（${unsignedStages.join(', ')}）；请先执行 advance --to <阶段> --human-approved --reviewer <姓名> --note <理由> 补签升级至 v0.6 指纹锁，再执行 lock-style`,
+        };
+      }
+      upgradeLegacyFieldsInPlace(record);
+    }
     const prev = {
       structureId: oldStructure,
       skinId: oldSkin,
@@ -1015,6 +1030,15 @@ export function authorizeDirectRender({
   return withProjectLock(projDir, () => {
     const record = readJsonFile(recordPath, fsMod);
     if (isLegacyV05Record(record)) {
+      const unsignedStages = getLegacyUnsignedStages(record);
+      if (unsignedStages.length > 0) {
+        return {
+          ok: false,
+          exitCode: EXIT_GATE_FAIL,
+          code: 'LEGACY_UNSIGNED_APPROVAL',
+          error: `检测到 v0.5 存量未绑定指纹的历史人工批准（${unsignedStages.join(', ')}）；请先执行 advance --to <阶段> --human-approved --reviewer <姓名> --note <理由> 补签升级至 v0.6 指纹锁，再登记直出授权`,
+        };
+      }
       upgradeLegacyFieldsInPlace(record);
     }
     const authRes = validateAndBuildExpressDirectAuth(
@@ -1169,7 +1193,7 @@ export function advanceProjectStage({
 
     if (targetStage === 'render') {
       if (record.stages?.keyframes?.human_approved === true) {
-        if (wasLegacy && !effectiveDirectAuth) {
+        if (wasLegacy) {
           return {
             ok: false,
             exitCode: EXIT_GATE_FAIL,
@@ -1177,7 +1201,7 @@ export function advanceProjectStage({
             error: '检测到 v0.5 存量未绑定指纹的 keyframes 历史批准；请先执行 advance --to keyframes --human-approved --reviewer <姓名> --note <理由> 补签升级至 v0.6 指纹锁',
           };
         }
-        if (!wasLegacy && !effectiveDirectAuth) {
+        if (!effectiveDirectAuth) {
           const kfBind = verifyApprovalBinding11({ stageName: 'keyframes', stageMeta: record.stages.keyframes, record });
           if (!kfBind.ok) {
             return { ok: false, exitCode: EXIT_GATE_FAIL, code: kfBind.code, error: kfBind.message };
@@ -1570,7 +1594,23 @@ export function advanceProjectStage({
     }
 
     if (wasLegacy) {
+      const unsignedStages = getLegacyUnsignedStages(record);
+      const upstreamUnsigned = unsignedStages.filter((st) => STAGES.indexOf(st) < targetIdx);
+      if (upstreamUnsigned.length > 0) {
+        return {
+          ok: false,
+          exitCode: EXIT_GATE_FAIL,
+          code: 'LEGACY_UNSIGNED_APPROVAL',
+          error: `上游阶段（${upstreamUnsigned.join(', ')}）存在 v0.5 存量未绑定指纹的历史批准，请先补签升级至 v0.6 指纹锁`,
+        };
+      }
       upgradeLegacyFieldsInPlace(record);
+      for (const st of unsignedStages) {
+        if (STAGES.indexOf(st) > targetIdx && record.stages[st]) {
+          record.stages[st].human_approved = false;
+          record.stages[st].approval_binding = null;
+        }
+      }
     }
 
     if (pendingDirectAuth) {

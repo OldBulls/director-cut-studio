@@ -266,7 +266,12 @@ export function validateQcReportSchema(doc) {
   if (doc.audio_profile !== 'studio' && doc.audio_profile !== 'project') {
     return { ok: false, code: 'AUDIO_PROFILE_INVALID', message: `非法 audio_profile：${doc.audio_profile}` };
   }
-  if (!hasExactKeys(doc.tool_versions, ['node', 'ffprobe', 'ffmpeg']) || typeof doc.tool_versions.node !== 'string') {
+  if (
+    !hasExactKeys(doc.tool_versions, ['node', 'ffprobe', 'ffmpeg']) ||
+    typeof doc.tool_versions.node !== 'string' || !doc.tool_versions.node ||
+    (doc.tool_versions.ffprobe !== null && typeof doc.tool_versions.ffprobe !== 'string') ||
+    (doc.tool_versions.ffmpeg !== null && typeof doc.tool_versions.ffmpeg !== 'string')
+  ) {
     return { ok: false, code: 'QC_REPORT_REQUIRED', message: 'tool_versions 结构不合法' };
   }
   if (
@@ -280,8 +285,10 @@ export function validateQcReportSchema(doc) {
   if (
     !hasExactKeys(doc.container, ['format', 'top_boxes', 'faststart', 'moov_offset', 'mdat_offset']) ||
     (doc.container.format !== 'isobmff' && doc.container.format !== 'other') ||
-    !Array.isArray(doc.container.top_boxes) ||
-    typeof doc.container.faststart !== 'boolean'
+    !Array.isArray(doc.container.top_boxes) || !doc.container.top_boxes.every((b) => typeof b === 'string') ||
+    typeof doc.container.faststart !== 'boolean' ||
+    (doc.container.moov_offset !== null && !Number.isInteger(doc.container.moov_offset)) ||
+    (doc.container.mdat_offset !== null && !Number.isInteger(doc.container.mdat_offset))
   ) {
     return { ok: false, code: 'QC_REPORT_REQUIRED', message: 'container 字段结构不合法' };
   }
@@ -292,6 +299,12 @@ export function validateQcReportSchema(doc) {
   if (!hasExactKeys(doc.bindings, bindKeys)) {
     return { ok: false, code: 'QC_REPORT_REQUIRED', message: 'bindings 字段结构不合法' };
   }
+  for (const pk of ['manifest_path', 'voice_track_path', 'subtitles_path', 'chapters_path']) {
+    const v = doc.bindings[pk];
+    if (v !== null && typeof v !== 'string') {
+      return { ok: false, code: 'QC_REPORT_REQUIRED', message: `bindings.${pk} 类型不合法` };
+    }
+  }
   for (const sk of ['manifest_sha256', 'voice_track_sha256', 'subtitles_sha256', 'chapters_sha256']) {
     const v = doc.bindings[sk];
     if (v !== null && !SHA256_RE.test(String(v))) {
@@ -300,14 +313,134 @@ export function validateQcReportSchema(doc) {
   }
   if (
     !hasExactKeys(doc.streams, ['video_count', 'audio_count', 'default_audio_stream_index', 'video', 'audio']) ||
+    !Number.isInteger(doc.streams.video_count) || doc.streams.video_count < 0 ||
+    !Number.isInteger(doc.streams.audio_count) || doc.streams.audio_count < 0 ||
+    (doc.streams.default_audio_stream_index !== null && !Number.isInteger(doc.streams.default_audio_stream_index))
+  ) {
+    return { ok: false, code: 'QC_REPORT_REQUIRED', message: 'streams 顶层结构或类型不合法' };
+  }
+  if (doc.streams.video !== null) {
+    const sv = doc.streams.video;
+    if (
+      !hasExactKeys(sv, ['index', 'codec_name', 'width', 'height', 'r_frame_rate', 'avg_frame_rate', 'duration_s']) ||
+      !Number.isInteger(sv.index) || sv.index < 0 ||
+      typeof sv.codec_name !== 'string' ||
+      !Number.isInteger(sv.width) || sv.width < 0 ||
+      !Number.isInteger(sv.height) || sv.height < 0 ||
+      typeof sv.r_frame_rate !== 'string' ||
+      typeof sv.avg_frame_rate !== 'string' ||
+      (sv.duration_s !== null && (typeof sv.duration_s !== 'number' || !Number.isFinite(sv.duration_s)))
+    ) {
+      return { ok: false, code: 'QC_REPORT_REQUIRED', message: 'streams.video 子对象不符合闭合 Schema' };
+    }
+  }
+  if (doc.streams.audio !== null) {
+    const sa = doc.streams.audio;
+    if (
+      !hasExactKeys(sa, ['index', 'codec_name', 'sample_rate', 'channels', 'duration_s']) ||
+      !Number.isInteger(sa.index) || sa.index < 0 ||
+      typeof sa.codec_name !== 'string' ||
+      !Number.isInteger(sa.sample_rate) || sa.sample_rate < 0 ||
+      !Number.isInteger(sa.channels) || sa.channels < 0 ||
+      (sa.duration_s !== null && (typeof sa.duration_s !== 'number' || !Number.isFinite(sa.duration_s)))
+    ) {
+      return { ok: false, code: 'QC_REPORT_REQUIRED', message: 'streams.audio 子对象不符合闭合 Schema' };
+    }
+  }
+  if (
     !hasExactKeys(doc.metrics, ['duration_s', 'av_duration_drift_s', 'manifest_duration_drift_s', 'black_segments', 'audio']) ||
+    (doc.metrics.duration_s !== null && (typeof doc.metrics.duration_s !== 'number' || !Number.isFinite(doc.metrics.duration_s))) ||
+    (doc.metrics.av_duration_drift_s !== null && (typeof doc.metrics.av_duration_drift_s !== 'number' || !Number.isFinite(doc.metrics.av_duration_drift_s))) ||
+    (doc.metrics.manifest_duration_drift_s !== null && (typeof doc.metrics.manifest_duration_drift_s !== 'number' || !Number.isFinite(doc.metrics.manifest_duration_drift_s))) ||
+    !Array.isArray(doc.metrics.black_segments)
+  ) {
+    return { ok: false, code: 'QC_REPORT_REQUIRED', message: 'metrics 顶层结构或类型不合法' };
+  }
+  for (const bs of doc.metrics.black_segments) {
+    if (
+      !hasExactKeys(bs, ['start_s', 'end_s', 'duration_s', 'exempted']) ||
+      typeof bs.start_s !== 'number' || !Number.isFinite(bs.start_s) || bs.start_s < 0 ||
+      typeof bs.end_s !== 'number' || !Number.isFinite(bs.end_s) || bs.end_s < 0 ||
+      typeof bs.duration_s !== 'number' || !Number.isFinite(bs.duration_s) || bs.duration_s < 0 ||
+      typeof bs.exempted !== 'boolean'
+    ) {
+      return { ok: false, code: 'QC_REPORT_REQUIRED', message: 'metrics.black_segments 元素不符合闭合 Schema' };
+    }
+  }
+  if (doc.metrics.audio !== null) {
+    const ma = doc.metrics.audio;
+    if (
+      !hasExactKeys(ma, ['integrated_lufs', 'true_peak_dbtp', 'lra_lu', 'voice_lufs', 'silence_segments']) ||
+      (ma.integrated_lufs !== null && typeof ma.integrated_lufs !== 'string') ||
+      (ma.true_peak_dbtp !== null && typeof ma.true_peak_dbtp !== 'string') ||
+      (ma.lra_lu !== null && typeof ma.lra_lu !== 'string') ||
+      (ma.voice_lufs !== null && typeof ma.voice_lufs !== 'string') ||
+      !Array.isArray(ma.silence_segments)
+    ) {
+      return { ok: false, code: 'QC_REPORT_REQUIRED', message: 'metrics.audio 子对象不符合闭合 Schema' };
+    }
+    for (const ss of ma.silence_segments) {
+      if (
+        !hasExactKeys(ss, ['start_s', 'end_s', 'duration_s', 'closed_at_eof']) ||
+        typeof ss.start_s !== 'number' || !Number.isFinite(ss.start_s) || ss.start_s < 0 ||
+        typeof ss.end_s !== 'number' || !Number.isFinite(ss.end_s) || ss.end_s < 0 ||
+        typeof ss.duration_s !== 'number' || !Number.isFinite(ss.duration_s) || ss.duration_s < 0 ||
+        typeof ss.closed_at_eof !== 'boolean'
+      ) {
+        return { ok: false, code: 'QC_REPORT_REQUIRED', message: 'metrics.audio.silence_segments 元素不符合闭合 Schema' };
+      }
+    }
+  }
+  if (
     !hasExactKeys(doc.seams, ['total_frames', 'cut_count', 'boundaries']) ||
-    !Array.isArray(doc.extracted_frames) ||
+    !Number.isInteger(doc.seams.total_frames) || doc.seams.total_frames < 0 ||
+    !Number.isInteger(doc.seams.cut_count) || doc.seams.cut_count < 0 ||
+    !Array.isArray(doc.seams.boundaries)
+  ) {
+    return { ok: false, code: 'QC_REPORT_REQUIRED', message: 'seams 结构或类型不合法' };
+  }
+  for (const b of doc.seams.boundaries) {
+    if (
+      !hasExactKeys(b, ['frame', 'reasons', 'frames', 'sample_48k']) ||
+      !Number.isInteger(b.frame) || b.frame < 0 ||
+      !Array.isArray(b.reasons) || !b.reasons.every((r) => typeof r === 'string' && r.length > 0) ||
+      !Array.isArray(b.frames) || !b.frames.every((f) => Number.isInteger(f) && f >= 0) ||
+      !Number.isInteger(b.sample_48k) || b.sample_48k < 0
+    ) {
+      return { ok: false, code: 'QC_REPORT_REQUIRED', message: 'seams.boundaries 元素不符合闭合 Schema' };
+    }
+  }
+  if (!Array.isArray(doc.extracted_frames)) {
+    return { ok: false, code: 'QC_REPORT_REQUIRED', message: 'extracted_frames 必须为数组' };
+  }
+  const VALID_FRAME_KINDS = new Set(['head', 'tail', 'mid', 'seam_before', 'seam_after']);
+  for (const fr of doc.extracted_frames) {
+    if (
+      !hasExactKeys(fr, ['id', 'kind', 'frame', 'timestamp_s', 'path', 'width', 'height', 'bytes', 'sha256']) ||
+      typeof fr.id !== 'string' || !fr.id ||
+      !VALID_FRAME_KINDS.has(fr.kind) ||
+      !Number.isInteger(fr.frame) || fr.frame < 0 ||
+      typeof fr.timestamp_s !== 'number' || !Number.isFinite(fr.timestamp_s) || fr.timestamp_s < 0 ||
+      typeof fr.path !== 'string' || !fr.path ||
+      !Number.isInteger(fr.width) || fr.width < 1 ||
+      !Number.isInteger(fr.height) || fr.height < 1 ||
+      !Number.isInteger(fr.bytes) || fr.bytes < 1 ||
+      !SHA256_RE.test(String(fr.sha256 || ''))
+    ) {
+      return { ok: false, code: 'QC_REPORT_REQUIRED', message: 'extracted_frames 元素不符合闭合 Schema' };
+    }
+  }
+  if (
     !hasExactKeys(doc.subtitles, ['checked', 'cue_count']) ||
+    typeof doc.subtitles.checked !== 'boolean' ||
+    !Number.isInteger(doc.subtitles.cue_count) || doc.subtitles.cue_count < 0 ||
     !hasExactKeys(doc.chapters, ['checked', 'chapter_count', 'starts_at_zero']) ||
+    typeof doc.chapters.checked !== 'boolean' ||
+    !Number.isInteger(doc.chapters.chapter_count) || doc.chapters.chapter_count < 0 ||
+    (doc.chapters.starts_at_zero !== null && typeof doc.chapters.starts_at_zero !== 'boolean') ||
     !hasExactKeys(doc.checks, ['container', 'video', 'audio', 'av_sync', 'subtitles', 'chapters'])
   ) {
-    return { ok: false, code: 'QC_REPORT_REQUIRED', message: '报告内部结构与闭合 Schema 不符' };
+    return { ok: false, code: 'QC_REPORT_REQUIRED', message: 'subtitles/chapters/checks 内部结构不符合闭合 Schema' };
   }
   for (const ck of Object.keys(doc.checks)) {
     const ci = doc.checks[ck];
@@ -321,8 +454,21 @@ export function validateQcReportSchema(doc) {
   if (doc.mode === 'degraded_no_ffmpeg' && doc.technical_passed !== false) {
     return { ok: false, code: 'QC_REPORT_DEGRADED_UNVERIFIED', message: '降级模式报告禁止 technical_passed=true' };
   }
-  if (!Array.isArray(doc.unverified) || !Array.isArray(doc.errors) || !Array.isArray(doc.warnings) || !Array.isArray(doc.observations)) {
+  if (
+    !Array.isArray(doc.unverified) || !doc.unverified.every((u) => typeof u === 'string') ||
+    !Array.isArray(doc.errors) || !Array.isArray(doc.warnings) || !Array.isArray(doc.observations)
+  ) {
     return { ok: false, code: 'QC_REPORT_REQUIRED', message: '数组字段不合法' };
+  }
+  for (const item of [...doc.errors, ...doc.warnings]) {
+    if (!hasExactKeys(item, ['code', 'message']) || typeof item.code !== 'string' || typeof item.message !== 'string') {
+      return { ok: false, code: 'QC_REPORT_REQUIRED', message: 'errors/warnings 元素不符合闭合 Schema' };
+    }
+  }
+  for (const obs of doc.observations) {
+    if (!hasExactKeys(obs, ['kind', 'detail']) || typeof obs.kind !== 'string' || !isPlainObj(obs.detail)) {
+      return { ok: false, code: 'QC_REPORT_REQUIRED', message: 'observations 元素不符合闭合 Schema' };
+    }
   }
   if (!SHA256_RE.test(String(doc.report_digest || ''))) {
     return { ok: false, code: 'QC_REPORT_REQUIRED', message: 'report_digest 格式非法' };

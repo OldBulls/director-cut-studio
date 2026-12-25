@@ -3,7 +3,7 @@
  */
 import { EXIT_BAD_INPUT, EXIT_GATE_FAIL, EXIT_OK } from '../fs-safe.mjs';
 import { domainDigest } from './canonical.mjs';
-import { extractMeaningfulCore, validateReasonText } from './reason-guard.mjs';
+import { extractMeaningfulCore, stripInvisibleChars, validateReasonText } from './reason-guard.mjs';
 
 function gcdBigInt(a, b) {
   let x = a < 0n ? -a : a;
@@ -641,9 +641,10 @@ export function evaluateChapters({ chapters, durationS = null } = {}) {
       continue;
     }
     const core = extractMeaningfulCore(title);
-    const titleLen = Array.from(title.trim()).length;
-    if (core.length === 0 || titleLen < 2 || titleLen > 24) {
-      errors.push({ code: 'CHAPTERS_TIMELINE_INVALID', message: `第 ${i + 1} 章标题长度不合法（须 2–24 字）："${title}"` });
+    const visibleClean = stripInvisibleChars(title);
+    const visibleLen = Array.from(visibleClean).length;
+    if (core.length < 2 || visibleLen < 2 || visibleLen > 24) {
+      errors.push({ code: 'CHAPTERS_TIMELINE_INVALID', message: `第 ${i + 1} 章标题去不可见字符后净长度不合法（须 2–24 字）："${title}"` });
     }
     if (CHAPTER_TS_PREFIX_RE.test(title)) {
       errors.push({ code: 'CHAPTERS_TIMELINE_INVALID', message: `第 ${i + 1} 章标题不得混入时间戳文本："${title}"` });

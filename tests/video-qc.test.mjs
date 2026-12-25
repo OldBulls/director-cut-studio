@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import {
   REPORT_KIND,
   inspectVideo,
+  validateQcReportSchema,
   verifyQcReport,
 } from '../scripts/video-qc.mjs';
 import {
@@ -37,6 +38,7 @@ import {
 import {
   PROJECT_RECORD_FILE,
   advanceProjectStage,
+  authorizeDirectRender,
   getProjectStatus,
   initProject,
   lockProjectStyle,
@@ -1552,6 +1554,106 @@ test('QC-A30: 存量 v0.5 记录向后兼容回归（未签字平滑升级 / 已
   assert.equal(renderAfterResign.ok, true);
   assert.equal(renderAfterResign.stage, 'render');
   assert.ok(evKf);
+});
+
+test('QC-R2-P1-1: 存量 v0.5 已签字记录执行无变更 lock-style 与 authorize-direct 均不得误升 v0.6 或报 TAMPERED_HUMAN_APPROVAL', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dcs-qcr2-p1-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+  const makeLegacySignedProject = (subName) => {
+    const dir = path.join(tmp, subName);
+    setupProjectToKeyframesApproved(dir, { title: `v0.5 历史项目 ${subName}`, tier: 'express' });
+    const recPath = path.join(dir, PROJECT_RECORD_FILE);
+    const raw = JSON.parse(fs.readFileSync(recPath, 'utf8'));
+    delete raw.qc_policy_version;
+    delete raw.generation;
+    for (const s of Object.values(raw.stages)) {
+      delete s.evidence_generation;
+      delete s.approval_binding;
+    }
+    const snapshot = JSON.stringify(raw, null, 2);
+    fs.writeFileSync(recPath, snapshot, 'utf8');
+    return { dir, recPath, snapshot };
+  };
+
+  // ① 无变更 lock-style（engine 未变）→ 拒升返 LEGACY_UNSIGNED_APPROVAL（零写盘），随后 status 绝不报 TAMPERED_HUMAN_APPROVAL
+  const pLock = makeLegacySignedProject('lock-noop');
+  const lockRes = lockProjectStyle({ dir: pLock.dir, engine: 'hyperframes', reason: '无实质变更' });
+  assertHasCode(lockRes, 'LEGACY_UNSIGNED_APPROVAL', 1);
+  assert.equal(fs.readFileSync(pLock.recPath, 'utf8'), pLock.snapshot, '无变更 lock-style 不得把 v0.5 存量已签字记录写成 v0.6');
+  const stLock = getProjectStatus({ dir: pLock.dir });
+  assert.equal(stLock.legacy_unsigned, true);
+  assert.equal(stLock.delivery_ready, false);
+  assertHasCode({ exitCode: 1, integrity_errors: stLock.integrity_errors }, 'LEGACY_UNSIGNED_APPROVAL', 1);
+  assert.ok(!stLock.integrity_errors.some((e) => e.code === 'TAMPERED_HUMAN_APPROVAL'));
+
+  // ② authorize-direct → 拒升返 LEGACY_UNSIGNED_APPROVAL（零写盘），随后 status 绝不报 TAMPERED_HUMAN_APPROVAL
+  const pAuth = makeLegacySignedProject('auth-direct');
+  const authRes = authorizeDirectRender({
+    dir: pAuth.dir,
+    scriptLocked: true,
+    directNote: '文稿已锁，用户明确要求直接出片',
+    authorizedBy: '创作者',
+  });
+  assertHasCode(authRes, 'LEGACY_UNSIGNED_APPROVAL', 1);
+  assert.equal(fs.readFileSync(pAuth.recPath, 'utf8'), pAuth.snapshot, 'authorize-direct 不得把 v0.5 存量已签字记录写成 v0.6');
+  const stAuth = getProjectStatus({ dir: pAuth.dir });
+  assert.equal(stAuth.legacy_unsigned, true);
+  assert.equal(stAuth.delivery_ready, false);
+  assertHasCode({ exitCode: 1, integrity_errors: stAuth.integrity_errors }, 'LEGACY_UNSIGNED_APPROVAL', 1);
+  assert.ok(!stAuth.integrity_errors.some((e) => e.code === 'TAMPERED_HUMAN_APPROVAL'));
+
+  // ③ 实质换肤 lock-style（curIdx>=2 && changed）会级联清零 plan..draft_ready（含旧 keyframes 签字），可安全升至 v0.6 且零篡改告警
+  const pSwap = makeLegacySignedProject('lock-swap');
+  const swapRes = lockProjectStyle({ dir: pSwap.dir, skinId: 'obsidian-terminal', reason: '更换皮肤重跑分镜' });
+  assert.equal(swapRes.ok, true);
+  assert.equal(swapRes.qc_policy_version, 2);
+  assert.equal(swapRes.stage, 'breakdown');
+  assert.equal(swapRes.integrity_ok, true);
+  assert.equal(swapRes.legacy_unsigned, false);
+  assert.deepEqual(swapRes.integrity_errors, []);
+});
+
+test('QC-R2-P2-1: validateQcReportSchema 全层级 additionalProperties:false 与类型严格校验', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dcs-qcr2-p21-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const { report } = buildValidReportJson(tmp);
+  assert.equal(validateQcReportSchema(report).ok, true);
+
+  const mutators = [
+    ['streams.video 多余子键', (r) => { r.streams.video.evilExtra = { x: 1 }; }],
+    ['streams.audio 缺必填子键', (r) => { delete r.streams.audio.sample_rate; }],
+    ['streams.video_count 非整数', (r) => { r.streams.video_count = 'notnum'; }],
+    ['metrics.audio 多余子键', (r) => { r.metrics.audio.extra = 1; }],
+    ['metrics.black_segments 缺字段', (r) => { r.metrics.black_segments.push({ start_s: 0 }); }],
+    ['seams.boundaries 多余子键', (r) => { r.seams.boundaries[0].extra = true; }],
+    ['extracted_frames 缺必填子键', (r) => { r.extracted_frames.push({ id: 'only-id' }); }],
+    ['warnings 元素多余子键', (r) => { r.warnings.push({ code: 'W', message: 'm', extra: 1 }); }],
+    ['observations 元素多余子键', (r) => { r.observations.push({ kind: 'k', detail: {}, extra: 1 }); }],
+  ];
+  for (const [label, fn] of mutators) {
+    const mutated = structuredClone(report);
+    fn(mutated);
+    mutated.report_digest = canonicalJsonSha256FromPayload(mutated, ['report_digest']);
+    const vRes = validateQcReportSchema(mutated);
+    assert.equal(vRes.ok, false, `应当拒绝：${label}`);
+    assert.equal(vRes.code, 'QC_REPORT_REQUIRED', `${label} 应返回 QC_REPORT_REQUIRED，实际 ${vRes.code}`);
+  }
+});
+
+test('QC-R2-P2-2: evaluateChapters 按剥离不可见字符后的净长度校验 2–24 字', () => {
+  for (const badTitle of ['开\u200b', '开\u200b\u200c\u200d', '\u200b\u3164', '开！', '一'.repeat(25)]) {
+    const errs = evaluateChapters({
+      chapters: [{ start_s: 0, title: badTitle }, { start_s: 10, title: '结尾总结' }],
+      durationS: 60,
+    });
+    assertHasCode({ exitCode: 1, errors: errs }, 'CHAPTERS_TIMELINE_INVALID', 1);
+  }
+  const okErrs = evaluateChapters({
+    chapters: [{ start_s: 0, title: '开\u200b场' }, { start_s: 10, title: '实测对比结论' }],
+    durationS: 60,
+  });
+  assert.deepEqual(okErrs, []);
 });
 
 test('QC-META: §3.5 全部 65 个错误码 100% 逐码实测断言覆盖核验', () => {

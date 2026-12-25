@@ -61,6 +61,21 @@ function isWellFormedStr(s) {
 }
 
 /**
+ * 仅剥离不可见、可忽略、控制与格式字符（保留正常标点与空格，用于章节标题净字数核验）。
+ */
+export function stripInvisibleChars(text) {
+  const kept = [];
+  for (const ch of String(text || '')) {
+    const cp = ch.codePointAt(0);
+    if (isDefaultIgnorableCodePoint(cp) || RE_DEFAULT_IGNORABLE.test(ch)) continue;
+    if (RE_CTRL_OR_UNASSIGNED.test(ch)) continue;
+    if (cp === 0x0085 || (cp >= 0x001c && cp <= 0x001f)) continue;
+    kept.push(ch);
+  }
+  return kept.join('').normalize('NFC').trim();
+}
+
+/**
  * 仅用于判空与敷衍词对比：剥离全部默认可忽略码位（4,174）、空白、控制/格式/代理/未分配字符、标点与符号。
  */
 export function extractMeaningfulCore(text) {

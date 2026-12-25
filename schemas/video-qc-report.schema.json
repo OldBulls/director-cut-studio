@@ -104,8 +104,42 @@
         "video_count": { "type": "integer", "minimum": 0 },
         "audio_count": { "type": "integer", "minimum": 0 },
         "default_audio_stream_index": { "type": ["integer", "null"] },
-        "video": { "type": ["object", "null"] },
-        "audio": { "type": ["object", "null"] }
+        "video": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["index", "codec_name", "width", "height", "r_frame_rate", "avg_frame_rate", "duration_s"],
+              "properties": {
+                "index": { "type": "integer", "minimum": 0 },
+                "codec_name": { "type": "string" },
+                "width": { "type": "integer", "minimum": 0 },
+                "height": { "type": "integer", "minimum": 0 },
+                "r_frame_rate": { "type": "string" },
+                "avg_frame_rate": { "type": "string" },
+                "duration_s": { "type": ["number", "null"] }
+              }
+            }
+          ]
+        },
+        "audio": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["index", "codec_name", "sample_rate", "channels", "duration_s"],
+              "properties": {
+                "index": { "type": "integer", "minimum": 0 },
+                "codec_name": { "type": "string" },
+                "sample_rate": { "type": "integer", "minimum": 0 },
+                "channels": { "type": "integer", "minimum": 0 },
+                "duration_s": { "type": ["number", "null"] }
+              }
+            }
+          ]
+        }
       }
     },
     "metrics": {
@@ -116,8 +150,50 @@
         "duration_s": { "type": ["number", "null"] },
         "av_duration_drift_s": { "type": ["number", "null"] },
         "manifest_duration_drift_s": { "type": ["number", "null"] },
-        "black_segments": { "type": "array", "items": { "type": "object" } },
-        "audio": { "type": ["object", "null"] }
+        "black_segments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["start_s", "end_s", "duration_s", "exempted"],
+            "properties": {
+              "start_s": { "type": "number", "minimum": 0 },
+              "end_s": { "type": "number", "minimum": 0 },
+              "duration_s": { "type": "number", "minimum": 0 },
+              "exempted": { "type": "boolean" }
+            }
+          }
+        },
+        "audio": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["integrated_lufs", "true_peak_dbtp", "lra_lu", "voice_lufs", "silence_segments"],
+              "properties": {
+                "integrated_lufs": { "type": ["string", "null"] },
+                "true_peak_dbtp": { "type": ["string", "null"] },
+                "lra_lu": { "type": ["string", "null"] },
+                "voice_lufs": { "type": ["string", "null"] },
+                "silence_segments": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["start_s", "end_s", "duration_s", "closed_at_eof"],
+                    "properties": {
+                      "start_s": { "type": "number", "minimum": 0 },
+                      "end_s": { "type": "number", "minimum": 0 },
+                      "duration_s": { "type": "number", "minimum": 0 },
+                      "closed_at_eof": { "type": "boolean" }
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        }
       }
     },
     "seams": {
@@ -127,7 +203,20 @@
       "properties": {
         "total_frames": { "type": "integer", "minimum": 0 },
         "cut_count": { "type": "integer", "minimum": 0 },
-        "boundaries": { "type": "array", "items": { "type": "object" } }
+        "boundaries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["frame", "reasons", "frames", "sample_48k"],
+            "properties": {
+              "frame": { "type": "integer", "minimum": 0 },
+              "reasons": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+              "frames": { "type": "array", "items": { "type": "integer", "minimum": 0 } },
+              "sample_48k": { "type": "integer", "minimum": 0 }
+            }
+          }
+        }
       }
     },
     "extracted_frames": {
