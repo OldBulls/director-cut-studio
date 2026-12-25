@@ -109,6 +109,42 @@ test('skill-compliance: LICENSE、README、THIRD_PARTY_NOTICES 与三份 schemas
     const parsed = JSON.parse(fs.readFileSync(full, 'utf8'));
     assert.equal(parsed.schemaVersion, 1);
   }
+
+  // 独立 Draft 2020-12 *.schema.json 校验段（不影响既有 3 份 *.template.json 校验）
+  const schemaDir = path.join(ROOT, 'schemas');
+  const schemaFiles = fs.readdirSync(schemaDir).filter((f) => f.endsWith('.schema.json')).sort();
+  assert.ok(schemaFiles.includes('bilingual-captions-v1.schema.json'), '缺少 schemas/bilingual-captions-v1.schema.json');
+  assert.ok(schemaFiles.includes('video-qc-report.schema.json'), '缺少 schemas/video-qc-report.schema.json');
+  const strictClosedSchemas = new Set([
+    'video-qc-report.schema.json',
+    'draft-manifest.schema.json',
+    'bilingual-captions-v1.schema.json',
+  ]);
+  for (const name of schemaFiles) {
+    const full = path.join(schemaDir, name);
+    const parsed = JSON.parse(fs.readFileSync(full, 'utf8'));
+    assert.equal(parsed.$schema, 'https://json-schema.org/draft/2020-12/schema', `schemas/${name} 必须声明 Draft 2020-12 $schema`);
+    assert.equal(parsed.type, 'object', `schemas/${name} 顶层 type 必须为 object`);
+    if (strictClosedSchemas.has(name)) {
+      assert.equal(parsed.additionalProperties, false, `schemas/${name} 顶层必须设置 additionalProperties: false`);
+    }
+    if (name === 'bilingual-captions-v1.schema.json') {
+      const checkNestedClosed = (node, p) => {
+        if (!node || typeof node !== 'object') return;
+        if (node.type === 'object') {
+          assert.equal(node.additionalProperties, false, `${name} ${p} 必须设置 additionalProperties: false`);
+        }
+        if (node.properties && typeof node.properties === 'object') {
+          for (const [k, v] of Object.entries(node.properties)) checkNestedClosed(v, `${p}.properties.${k}`);
+        }
+        if (node.items && typeof node.items === 'object') checkNestedClosed(node.items, `${p}.items`);
+        for (const key of ['oneOf', 'anyOf', 'allOf']) {
+          if (Array.isArray(node[key])) node[key].forEach((sub, idx) => checkNestedClosed(sub, `${p}.${key}[${idx}]`));
+        }
+      };
+      checkNestedClosed(parsed, '$');
+    }
+  }
 });
 
 test('skill-compliance: 如 SKILL.md / references / assets 已落盘，同步校验行数上限与 JSON 合法性', () => {

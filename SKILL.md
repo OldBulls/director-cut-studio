@@ -24,7 +24,7 @@ description: 面向知识口播与产品宣传视频的导演编排与质量门�
 4. **真源归真**：禁止伪造看似官网/后台的假网页与假 UI，禁止编造无出处统计数据，**严禁让 AI 生图/生视频直接绘制汉字、机构名或精确数字**。
 5. **真实内容关键帧与指纹锁**：关键帧必须由当前工程带入本期真实最长文案、真实截图与字幕直出并校验 SHA-256，禁止用概念生图或旧图冒充。
 6. **纯净画面铁律**：**严禁在画内自绘播放进度条或顶部常驻章节黑框**；章节一律同步输出 `native-chapters.json`（第 1 段从 `0` 秒开始）。
-7. **100% 单行字幕零孤字与安全区**：竖屏单行 `≤ 14` 字、横屏单行 `≤ 20` 字（去尾标点、零折行孤字），全部文字与关键前景严格落在 `20:9` 全面屏与平台交互避让安全区内。
+7. **100% 单行字幕零孤字、双语时钟隔离与安全区**：单轨中文竖屏 `≤ 14` 字、横屏 `≤ 20` 字（双语模式中文宽限 `15 / 21..22` 记顶层告警、英文 `≤ 36 / 44` 字符，去尾标点、零折行孤字与英文劈词），双语译文严禁回写原声时钟（`affects_spoken_clock: false`、`spoken_clock_drift_ms === 0`），全部文字与关键前景严格落在安全区内。
 8. **录屏凭证物理夹断与推近可读**：实机录屏上屏前必按 `1fps` 通扫密钥/IP/验证码/私域码，在取源时间上物理夹断安全区间或实心遮罩；焦点区推近 `1.6x–2.4x` 确保等效 1080p 字高 `≥ 24px`，单次推近 `≤ 1.4s`、纯滚动 `≤ 2.0s`。
 9. **焦点有序移交与阅读窗**：新聚光或新标注出现前旧高亮先退位；信息落定后留足 `≥ 0.85s` 稳定阅读窗，相邻段优先同载体几何交接。
 10. **干净配音/录音禁默认分轨**：干净本地 TTS 与安静环境录音**严禁默认跑人声分离或重度降噪**（防啃坏高频齿音产生金属伪影）；仅嘈杂干声抢救或参考片拉片拆伴奏时按需走外部旁路。
@@ -74,8 +74,8 @@ node <skill-dir>/scripts/keyframe-manifest.mjs plan --manifest <proj>/storyboard
 node <skill-dir>/scripts/keyframe-manifest.mjs verify --kf <proj>/keyframes-manifest.json --json
 node <skill-dir>/scripts/keyframe-manifest.mjs sheet --video <proj>/preview.mp4 --kf <proj>/keyframes-manifest.json --out <proj>/contact-sheet.png --json
 
-# 6. 成片音画硬质检（render/audio_qa/draft_ready 强门禁、离线验真与人工理由防敷衍）
-node <skill-dir>/scripts/video-qc.mjs inspect --video <proj>/final.mp4 --manifest <proj>/storyboard-manifest.json --chapters <proj>/native-chapters.json --require-faststart --extract-frames-dir <proj>/qc-frames --out <proj>/video-qc-report.json --json
+# 6. 成片音画与单/双语字幕硬质检（render/audio_qa/draft_ready 强门禁、离线验真与人工理由防敷衍）
+node <skill-dir>/scripts/video-qc.mjs inspect --video <proj>/final.mp4 --manifest <proj>/storyboard-manifest.json --subtitles <proj>/bilingual.ir.json --subtitle-mode bilingual --spoken-baseline <proj>/spoken.ir.json --chapters <proj>/native-chapters.json --require-faststart --extract-frames-dir <proj>/qc-frames --out <proj>/video-qc-report.json --json
 node <skill-dir>/scripts/video-qc.mjs verify --report <proj>/video-qc-report.json --video <proj>/final.mp4 --manifest <proj>/storyboard-manifest.json --require-faststart --json
 node <skill-dir>/scripts/video-qc.mjs validate-reason --reviewer "创作者" --reason "已核对全片画面、字幕与人声听感无误" --json
 ```

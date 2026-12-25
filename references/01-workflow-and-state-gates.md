@@ -54,7 +54,7 @@ brief ──► breakdown ──► plan ──► keyframes ──► render �
 | `audio_qa` | 无偏中英专名发音盲转复核、音效/BGM 让位混音、响度真峰值与逐句审听 | `video-qc.mjs inspect --scope full`（真峰值、综合响度、无异常死静音、音画同步与单默认音轨）及逐句实听 | `video-qc-report.json`（`scope: "full"`） |
 | `draft_ready` | 导出带 `faststart` 的最终 MP4 与平台原生章节文件，执行隐私边界扫描 | `video-qc.mjs verify --require-faststart`、前序证据与章节/封面哈希零漂移复核、`project-ctl.mjs verify-boundary` | `video-qc-report.json` 或闭合 12 键 `draft-manifest.json` |
 
-> 分镜可选扩展：`storyboard-manifest.json` 支持顶层 `captions[]`（上屏单行字幕轨，与 `audio_master.script_segments` 物理隔离）及段落级 `allow_black_fade`（仅首段片头 `<=0.6s`/末段片尾 `<=0.8s` 生效，中段无效）与 `black_fade_windows[]`（单窗 `<=1.0s`、全片累计 `<=min(2.0s,10%)` 且须填实质理由）。
+> 分镜与字幕扩展：`storyboard-manifest.json` 支持顶层 `captions[]`（上屏单行字幕轨，与 `audio_master.script_segments` 物理隔离）及段落级 `allow_black_fade`（仅首段片头 `<=0.6s`/末段片尾 `<=0.8s` 生效，中段无效）与 `black_fade_windows[]`（单窗 `<=1.0s`、全片累计 `<=min(2.0s,10%)` 且须填实质理由）。双语场景可通过 `schemas/bilingual-captions-v1.schema.json` 在 `video-qc.mjs inspect` 传入 `--subtitles`、`--subtitle-mode bilingual` 与同构单轨 `--spoken-baseline` 执行零漂移与安全区门禁。
 
 ## 3. 六类真源视觉路由与事实红线
 

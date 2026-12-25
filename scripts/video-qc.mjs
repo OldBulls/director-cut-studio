@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
- * director-cut-studio: 轻量纯 Node.js 成片视听质检 CLI 与库（v0.6.0，Node >=22.19，零第三方依赖）
+ * director-cut-studio: 轻量纯 Node.js 成片视听质检 CLI 与库（v0.7.0，Node >=22.19，零第三方依赖）
  *
  * 子命令：
- *   inspect         对真实成片执行容器/视频/音频/同步/字幕/章节质检，写出不可变 video-qc-report.json
+ *   inspect         对真实成片执行容器/视频/音频/同步/单双语字幕/章节质检，写出不可变 video-qc-report.json
  *   verify          纯 Node 离线复核质检报告摘要、闭合 Schema 与磁盘成片/证据实时 SHA-256
  *   validate-reason 校验人工审片人与审片理由（Unicode 17.0 4,174 可忽略码位 + 敷衍词黑名单）
  *   check-rules     纯 Node 离线有理数切点与双档音频规则核验
@@ -24,7 +24,6 @@ import {
   parseCliArgs,
   resolvePathSafe,
   sha256File,
-  stripBom,
   writeJsonAtomic,
 } from './lib/fs-safe.mjs';
 import {
@@ -35,13 +34,17 @@ import {
   validateHumanApprovalInput,
 } from './lib/video-qc/reason-guard.mjs';
 import {
+  BILINGUAL_CAPTIONS_KIND,
+  computeSpokenClockDigest,
   deriveSeamBoundaries,
   evaluateAudioRules,
   evaluateBlackSegments,
   evaluateChapters,
+  evaluateSubtitleDocument,
   evaluateSubtitles,
   evaluateTimelineAndAudioRules,
   parseRationalFps,
+  parseSubtitleDocument,
 } from './lib/video-qc/timeline-audio-rules.mjs';
 import {
   assertSafeRegularFile,
@@ -88,9 +91,10 @@ export const REPORT_TOP_KEYS = Object.freeze([
   'report_digest',
 ]);
 
-const INSPECT_ALLOWED_FLAGS = new Set([
+export const INSPECT_ALLOWED_FLAGS = new Set([
   'video', 'out', 'scope', 'audio-profile', 'manifest', 'project-dir',
-  'voice-track', 'bgm-present', 'silent', 'no-voice', 'subtitles', 'chapters',
+  'voice-track', 'bgm-present', 'silent', 'no-voice', 'subtitles', 'subtitle-mode',
+  'spoken-baseline', 'chapters',
   'extract-frames-dir', 'max-frames', 'max-bytes', 'aspect-ratio', 'min-short-edge',
   'require-faststart', 'strict-cfr', 'black-min-sec', 'silence-noise-db',
   'silence-min-sec', 'max-silence-gap-sec', 'max-av-drift-sec', 'max-manifest-drift-sec',
@@ -175,48 +179,18 @@ function parseFiniteNumOption(val, name, defaultVal, { min = -Infinity, max = In
   return n;
 }
 
-function parseSrtOrVttTime(ts) {
-  const m = String(ts || '').trim().match(/^(?:(\d{1,2}):)?(\d{2}):(\d{2})[,.](\d{1,3})$/);
-  if (!m) return NaN;
-  const hh = m[1] ? Number(m[1]) : 0;
-  const mm = Number(m[2]);
-  const ss = Number(m[3]);
-  const ms = Number(m[4].padEnd(3, '0'));
-  return hh * 3600 + mm * 60 + ss + ms / 1000;
-}
-
 /**
- * 解析 .srt / .vtt / .json 字幕文件。
+ * 解析 .srt / .vtt / .ass / .json（含 bilingual-captions-v1 IR 与旧单轨）字幕文件。
  */
-export function parseSubtitlesFile(absPath, fsMod = fs) {
-  const ext = path.extname(absPath).toLowerCase();
-  if (ext === '.json') {
-    const doc = parseJsonFileStrict(absPath, fsMod, 'subtitles');
-    if (Array.isArray(doc)) return doc;
-    if (isPlainObj(doc) && Array.isArray(doc.cues)) return doc.cues;
-    if (isPlainObj(doc) && Array.isArray(doc.captions)) return doc.captions;
-    return null;
+export function parseSubtitlesFile(absPath, fsMod = fs, { subtitleMode = 'auto' } = {}) {
+  const doc = parseSubtitleDocument(absPath, { subtitleMode, fsMod });
+  if (doc.format === 'legacy-json') return doc.cues;
+  if (doc.format === 'srt' || doc.format === 'vtt') {
+    return doc.blocks.map((b) => ({ id: b.id, start_s: b.start_s, end_s: b.end_s, text: b.text }));
   }
-  const raw = stripBom(fsMod.readFileSync(absPath, 'utf8')).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-  const blocks = raw.split(/\n{2,}/);
-  const cues = [];
-  for (const blk of blocks) {
-    const lines = blk.split('\n').map((l) => l.trimEnd()).filter((l) => l.length > 0);
-    if (lines.length === 0) continue;
-    if (lines[0].startsWith('WEBVTT') || lines[0].startsWith('NOTE')) continue;
-    let timeIdx = 0;
-    if (!lines[0].includes('-->') && lines.length >= 2 && lines[1].includes('-->')) {
-      timeIdx = 1;
-    }
-    if (!lines[timeIdx] || !lines[timeIdx].includes('-->')) continue;
-    const [rawStart, rawEndPart] = lines[timeIdx].split('-->');
-    const rawEnd = String(rawEndPart || '').trim().split(/\s+/)[0];
-    const startS = parseSrtOrVttTime(rawStart);
-    const endS = parseSrtOrVttTime(rawEnd);
-    const text = lines.slice(timeIdx + 1).join('\n');
-    cues.push({ id: `SUB${cues.length + 1}`, start_s: startS, end_s: endS, text });
-  }
-  return cues;
+  if (doc.format === 'bilingual-ir') return doc.doc;
+  if (doc.format === 'ass') return doc.parsed;
+  return null;
 }
 
 function parseSarRatio(rawSar) {
@@ -430,10 +404,25 @@ export function validateQcReportSchema(doc) {
       return { ok: false, code: 'QC_REPORT_REQUIRED', message: 'extracted_frames 元素不符合闭合 Schema' };
     }
   }
+  const isSubtitlesV06 =
+    hasExactKeys(doc.subtitles, ['checked', 'cue_count']) &&
+    typeof doc.subtitles.checked === 'boolean' &&
+    Number.isInteger(doc.subtitles.cue_count) && doc.subtitles.cue_count >= 0;
+  const isSubtitlesV07 =
+    hasExactKeys(doc.subtitles, [
+      'checked', 'mode', 'cue_count', 'spoken_cue_count', 'translation_cue_count',
+      'affects_spoken_clock', 'spoken_clock_drift_ms', 'overflow_cue_count',
+    ]) &&
+    typeof doc.subtitles.checked === 'boolean' &&
+    (doc.subtitles.mode === null || ['zh-single', 'en-single', 'bilingual'].includes(doc.subtitles.mode)) &&
+    Number.isInteger(doc.subtitles.cue_count) && doc.subtitles.cue_count >= 0 &&
+    Number.isInteger(doc.subtitles.spoken_cue_count) && doc.subtitles.spoken_cue_count >= 0 &&
+    Number.isInteger(doc.subtitles.translation_cue_count) && doc.subtitles.translation_cue_count >= 0 &&
+    (doc.subtitles.affects_spoken_clock === null || typeof doc.subtitles.affects_spoken_clock === 'boolean') &&
+    (doc.subtitles.spoken_clock_drift_ms === null || (Number.isInteger(doc.subtitles.spoken_clock_drift_ms) && doc.subtitles.spoken_clock_drift_ms >= 0)) &&
+    Number.isInteger(doc.subtitles.overflow_cue_count) && doc.subtitles.overflow_cue_count >= 0;
   if (
-    !hasExactKeys(doc.subtitles, ['checked', 'cue_count']) ||
-    typeof doc.subtitles.checked !== 'boolean' ||
-    !Number.isInteger(doc.subtitles.cue_count) || doc.subtitles.cue_count < 0 ||
+    (!isSubtitlesV06 && !isSubtitlesV07) ||
     !hasExactKeys(doc.chapters, ['checked', 'chapter_count', 'starts_at_zero']) ||
     typeof doc.chapters.checked !== 'boolean' ||
     !Number.isInteger(doc.chapters.chapter_count) || doc.chapters.chapter_count < 0 ||
@@ -491,6 +480,8 @@ export function inspectVideo({
   silent = false,
   noVoice = false,
   subtitlesPath = '',
+  subtitleMode = 'auto',
+  spokenBaselinePath = '',
   chaptersPath = '',
   extractFramesDir = '',
   maxFrames = 64,
@@ -526,6 +517,9 @@ export function inspectVideo({
     }
     if (aspectRatio && !Object.prototype.hasOwnProperty.call(ASPECT_RATIO_MAP, aspectRatio)) {
       return { ok: false, exitCode: EXIT_BAD_INPUT, code: 'BAD_INPUT', error: `非法 --aspect-ratio：${aspectRatio}` };
+    }
+    if (subtitleMode && !['auto', 'zh-single', 'en-single', 'bilingual'].includes(subtitleMode)) {
+      return { ok: false, exitCode: EXIT_BAD_INPUT, code: 'BAD_INPUT', error: `非法 --subtitle-mode：${subtitleMode}（仅支持 auto|zh-single|en-single|bilingual）` };
     }
 
     const normMaxBytes = parsePositiveIntOption(maxBytes, 'max-bytes', 2147483648);
@@ -578,18 +572,25 @@ export function inspectVideo({
       bindings.voice_track_sha256 = sha256File(absVoiceTrack, fsMod);
     }
 
-    let subtitleCues = null;
+    let parsedSubtitleDoc = null;
     let subtitleChecked = false;
     if (subtitlesPath) {
       const absS = path.resolve(subtitlesPath);
       assertSafeRegularFile(absS, { projectDir: projectDir ? baseDir : '', platform, fsMod });
-      subtitleCues = parseSubtitlesFile(absS, fsMod);
+      parsedSubtitleDoc = parseSubtitleDocument(absS, { subtitleMode, fsMod });
       subtitleChecked = true;
       bindings.subtitles_path = toRelOrSafePath(absS, baseDir);
       bindings.subtitles_sha256 = sha256File(absS, fsMod);
     } else if (manifestObj && manifestObj.captions !== undefined) {
-      subtitleCues = manifestObj.captions;
+      parsedSubtitleDoc = { format: 'legacy-json', cues: manifestObj.captions };
       subtitleChecked = true;
+    }
+
+    let spokenBaselineObj = null;
+    if (spokenBaselinePath) {
+      const absB = path.resolve(spokenBaselinePath);
+      assertSafeRegularFile(absB, { projectDir: projectDir ? baseDir : '', platform, fsMod });
+      spokenBaselineObj = parseJsonFileStrict(absB, fsMod, 'spoken-baseline');
     }
 
     let chaptersObj = null;
@@ -665,15 +666,29 @@ export function inspectVideo({
         };
       }
       // 静态降级诊断：先跑字幕与章节静态校验，写出 degraded 报告，但退出码恒为 3
+      let degradedSubSummary = {
+        checked: false,
+        mode: null,
+        cue_count: 0,
+        spoken_cue_count: 0,
+        translation_cue_count: 0,
+        affects_spoken_clock: null,
+        spoken_clock_drift_ms: null,
+        overflow_cue_count: 0,
+      };
       if (subtitleChecked) {
-        const subErrs = evaluateSubtitles({
-          cues: subtitleCues,
-          aspectRatio: targetAspect || '16:9',
+        const subRes = evaluateSubtitleDocument({
+          parsedDoc: parsedSubtitleDoc,
+          subtitleMode,
+          aspectRatio: targetAspect || (parsedSubtitleDoc?.format === 'bilingual-ir' ? parsedSubtitleDoc.doc?.aspect_ratio : '') || '16:9',
           durationS: Number(manifestObj?.audio_master?.duration_sec) || null,
           voiceDeclared,
+          spokenBaseline: spokenBaselineObj,
         });
-        errors.push(...subErrs);
-        if (subErrs.length > 0) checks.subtitles.passed = false;
+        degradedSubSummary = subRes.summary;
+        errors.push(...subRes.errors);
+        warnings.push(...subRes.warnings);
+        if (subRes.errors.length > 0) checks.subtitles.passed = false;
       }
       if (chaptersObj) {
         const chErrs = evaluateChapters({
@@ -711,7 +726,7 @@ export function inspectVideo({
         metrics: { duration_s: null, av_duration_drift_s: null, manifest_duration_drift_s: null, black_segments: [], audio: null },
         seams: { total_frames: 0, cut_count: 0, boundaries: [] },
         extracted_frames: [],
-        subtitles: { checked: subtitleChecked, cue_count: Array.isArray(subtitleCues) ? subtitleCues.length : 0 },
+        subtitles: degradedSubSummary,
         chapters: {
           checked: Boolean(chaptersObj),
           chapter_count: Array.isArray(chaptersObj) ? chaptersObj.length : (Array.isArray(chaptersObj?.chapters) ? chaptersObj.chapters.length : 0),
@@ -1047,16 +1062,30 @@ export function inspectVideo({
       }
     }
 
-    // 8) 单行字幕与原生章节校验
+    // 8) 单/双语字幕与原生章节校验
+    let subtitlesSummary = {
+      checked: false,
+      mode: null,
+      cue_count: 0,
+      spoken_cue_count: 0,
+      translation_cue_count: 0,
+      affects_spoken_clock: null,
+      spoken_clock_drift_ms: null,
+      overflow_cue_count: 0,
+    };
     if (subtitleChecked) {
-      const subErrs = evaluateSubtitles({
-        cues: subtitleCues,
-        aspectRatio: targetAspect || '16:9',
+      const subRes = evaluateSubtitleDocument({
+        parsedDoc: parsedSubtitleDoc,
+        subtitleMode,
+        aspectRatio: targetAspect || (parsedSubtitleDoc?.format === 'bilingual-ir' ? parsedSubtitleDoc.doc?.aspect_ratio : '') || '16:9',
         durationS: Number.isFinite(effectiveDur) ? effectiveDur : null,
         voiceDeclared,
+        spokenBaseline: spokenBaselineObj,
       });
-      if (subErrs.length > 0) {
-        errors.push(...subErrs);
+      subtitlesSummary = subRes.summary;
+      warnings.push(...subRes.warnings);
+      if (subRes.errors.length > 0) {
+        errors.push(...subRes.errors);
         checks.subtitles.passed = false;
       }
     }
@@ -1117,10 +1146,7 @@ export function inspectVideo({
         boundaries: seamBoundaries,
       },
       extracted_frames: extractedFrames,
-      subtitles: {
-        checked: subtitleChecked,
-        cue_count: Array.isArray(subtitleCues) ? subtitleCues.length : 0,
-      },
+      subtitles: subtitlesSummary,
       chapters: {
         checked: Boolean(chaptersObj),
         chapter_count: chapterCount,
@@ -1459,7 +1485,14 @@ export function verifyQcReport({
   }
 }
 
-export { validateHumanApprovalInput, evaluateTimelineAndAudioRules };
+export {
+  BILINGUAL_CAPTIONS_KIND,
+  computeSpokenClockDigest,
+  evaluateSubtitleDocument,
+  evaluateTimelineAndAudioRules,
+  parseSubtitleDocument,
+  validateHumanApprovalInput,
+};
 
 function checkAllowedFlags(flags, allowedSet) {
   for (const k of Object.keys(flags)) {
@@ -1565,6 +1598,8 @@ function main(argv = process.argv.slice(2)) {
       silent: Boolean(flags.silent),
       noVoice: Boolean(flags['no-voice']),
       subtitlesPath: flags.subtitles || '',
+      subtitleMode: flags['subtitle-mode'] || 'auto',
+      spokenBaselinePath: flags['spoken-baseline'] || '',
       chaptersPath: flags.chapters || '',
       extractFramesDir: flags['extract-frames-dir'] || '',
       maxFrames: flags['max-frames'],

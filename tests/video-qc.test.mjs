@@ -6,8 +6,12 @@ import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
+  INSPECT_ALLOWED_FLAGS,
   REPORT_KIND,
+  computeSpokenClockDigest,
+  evaluateSubtitleDocument,
   inspectVideo,
+  parseSubtitleDocument,
   validateQcReportSchema,
   verifyQcReport,
 } from '../scripts/video-qc.mjs';
@@ -50,7 +54,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const VQC_SCRIPT = path.join(ROOT, 'scripts', 'video-qc.mjs');
 const CTL_SCRIPT = path.join(ROOT, 'scripts', 'project-ctl.mjs');
 
-const ALL_65_ERROR_CODES = Object.freeze([
+const ALL_69_ERROR_CODES = Object.freeze([
   'BAD_INPUT',
   'UNKNOWN_CLI_FLAG',
   'INVALID_JSON',
@@ -99,6 +103,10 @@ const ALL_65_ERROR_CODES = Object.freeze([
   'SUBTITLE_LINE_TOO_LONG',
   'SUBTITLE_ORPHAN_OR_SPLIT_WORD',
   'SUBTITLE_TIMELINE_OVERLAP',
+  'SUBTITLE_SCHEMA_OR_MODE_INVALID',
+  'SUBTITLE_CLOCK_ISOLATION_VIOLATION',
+  'SUBTITLE_SPOKEN_CLOCK_DRIFT',
+  'SUBTITLE_OUT_OF_SAFE_ZONE',
   'CHAPTERS_NOT_STARTING_AT_ZERO',
   'CHAPTERS_TIMELINE_INVALID',
   'QC_REPORT_REQUIRED',
@@ -122,6 +130,14 @@ const HIT_CODES = new Set();
 
 function recordCode(code) {
   if (typeof code === 'string' && code) HIT_CODES.add(code);
+}
+
+function assertHasWarning(res, expectedCode) {
+  const list = Array.isArray(res?.report?.warnings)
+    ? res.report.warnings
+    : (Array.isArray(res?.warnings) ? res.warnings : []);
+  const codes = list.map((w) => w?.code).filter(Boolean);
+  assert.ok(codes.includes(expectedCode), `期望顶层 warnings 包含 ${expectedCode}，实际=${JSON.stringify(codes)}`);
 }
 
 function assertHasCode(res, expectedCode, expectedExitCode) {
@@ -1656,8 +1672,581 @@ test('QC-R2-P2-2: evaluateChapters 按剥离不可见字符后的净长度校验
   assert.deepEqual(okErrs, []);
 });
 
-test('QC-META: §3.5 全部 65 个错误码 100% 逐码实测断言覆盖核验', () => {
-  const missing = ALL_65_ERROR_CODES.filter((c) => !HIT_CODES.has(c));
-  assert.equal(ALL_65_ERROR_CODES.length, 65);
+function buildOfficialBilingualIrExample() {
+  return {
+    schemaVersion: 1,
+    kind: 'director-cut-studio.bilingual-captions',
+    mode: 'bilingual',
+    aspect_ratio: '9:16',
+    canvas: { width: 1080, height: 1920, fps_rational: [30, 1] },
+    spoken_track: {
+      language: 'zh',
+      source_mode: 'asr_word_aligned',
+      task: 'transcribe',
+      translate_to_en: false,
+      baseline_cues_sha256: 'c1725fc1d1b7ce9b84bba686b13f6ad92460156f45fbca48fd1cf998276d8212',
+      cues: [
+        {
+          id: 'sc_001_a',
+          parent_id: 'sc_001',
+          start_s: 0.12,
+          end_s: 1.86,
+          text: '先核对预览关键帧无误',
+          lang: 'zh',
+        },
+        {
+          id: 'sc_001_b',
+          parent_id: 'sc_001',
+          start_s: 1.86,
+          end_s: 3.42,
+          text: '再点击 Export 导出成片',
+          lang: 'mixed',
+        },
+      ],
+      words: [
+        { w: '先', start_s: 0.12, end_s: 0.28, probability: 0.98 },
+        { w: 'Export', start_s: 2.34, end_s: 2.78, probability: 0.99 },
+      ],
+    },
+    translation_track: {
+      enabled: true,
+      target_language: 'en',
+      source_mode: 'external_translation',
+      affects_spoken_clock: false,
+      cues: [
+        {
+          id: 'tc_001',
+          ref_cue_ids: ['sc_001_a', 'sc_001_b'],
+          start_s: 0.12,
+          end_s: 3.42,
+          text: 'Verify keyframes, then click Export',
+          lang: 'en',
+        },
+      ],
+    },
+    layout: {
+      track_order: 'zh_top_en_bottom',
+      wrap_style: 2,
+      scaled_border_and_shadow: true,
+      drawn_progress_bar: false,
+      native_chapters_only: true,
+      play_res_x: 1080,
+      play_res_y: 1920,
+      margin_l: 80,
+      margin_r: 80,
+      spoken_margin_v: 296,
+      translation_margin_v: 236,
+      spoken_font_size: 54,
+      translation_font_size: 30,
+    },
+    diagnostics: {
+      rebalanced_orphan_count: 0,
+      stripped_trailing_punct_count: 2,
+      spoken_clock_drift_ms: 0,
+      overflow_cues: [],
+    },
+  };
+}
+
+function makePortrait4sProbe() {
+  return {
+    format: { duration: '4.0' },
+    streams: [
+      { index: 0, codec_type: 'video', codec_name: 'h264', width: 1080, height: 1920, r_frame_rate: '30/1', avg_frame_rate: '30/1', duration: '4.0', nb_frames: '120', disposition: { attached_pic: 0 } },
+      { index: 1, codec_type: 'audio', codec_name: 'aac', sample_rate: '48000', channels: 2, duration: '4.0', disposition: { default: 1 } },
+    ],
+  };
+}
+
+function makeLandscape4sProbe() {
+  return {
+    format: { duration: '4.0' },
+    streams: [
+      { index: 0, codec_type: 'video', codec_name: 'h264', width: 1920, height: 1080, r_frame_rate: '30/1', avg_frame_rate: '30/1', duration: '4.0', nb_frames: '120', disposition: { attached_pic: 0 } },
+      { index: 1, codec_type: 'audio', codec_name: 'aac', sample_rate: '48000', channels: 2, duration: '4.0', disposition: { default: 1 } },
+    ],
+  };
+}
+
+test('QC-A31: §2.1 官方双轨 IR（含 parent_id 与 ref_cue_ids）、1对1 ref_cue_id、双 Style ASS、双行 .bilingual.srt 正例 vs 折行与重叠负例', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dcs-qca31-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const mp4 = path.join(tmp, 'v.mp4');
+  fs.writeFileSync(mp4, buildMinimalMp4Buffer());
+  const runner = makeFakeExecRunner(makePortrait4sProbe());
+
+  // ① 直接加载 §2.1 官方示例 IR -> 退 0
+  const officialPath = path.join(tmp, 'official.ir.json');
+  fs.writeFileSync(officialPath, JSON.stringify(buildOfficialBilingualIrExample(), null, 2));
+  const r1 = inspectVideo({
+    videoPath: mp4, outPath: path.join(tmp, 'r1.json'),
+    subtitlesPath: officialPath, subtitleMode: 'bilingual', aspectRatio: '9:16',
+    ffprobeBin: '/mock/ffprobe', ffmpegBin: '/mock/ffmpeg', execFileSyncFn: runner,
+  });
+  assert.equal(r1.ok, true, `官方示例 IR 应通过：${JSON.stringify(r1.errors)}`);
+  assert.equal(r1.exitCode, 0);
+  assert.equal(r1.report.subtitles.mode, 'bilingual');
+  assert.equal(r1.report.subtitles.spoken_clock_drift_ms, 0);
+  assert.equal(r1.report.subtitles.spoken_cue_count, 2);
+  assert.equal(r1.report.subtitles.translation_cue_count, 1);
+  assert.equal(Object.keys(r1.report.subtitles).length, 8);
+
+  // ② 1 对 1 ref_cue_id（无 parent_id）正例
+  const singleRefIr = buildOfficialBilingualIrExample();
+  singleRefIr.spoken_track.cues = [{ id: 'sc_001', start_s: 0.12, end_s: 1.86, text: '先核对预览关键帧无误', lang: 'zh' }];
+  singleRefIr.spoken_track.words = [{ w: '先', start_s: 0.12, end_s: 0.28, probability: 0.98 }];
+  singleRefIr.spoken_track.baseline_cues_sha256 = computeSpokenClockDigest(singleRefIr.spoken_track.cues);
+  singleRefIr.translation_track.cues = [{ id: 'tc_001', ref_cue_id: 'sc_001', start_s: 0.12, end_s: 1.86, text: 'Verify preview keyframes first', lang: 'en' }];
+  const singleRefPath = path.join(tmp, 'single-ref.ir.json');
+  fs.writeFileSync(singleRefPath, JSON.stringify(singleRefIr, null, 2));
+  const r2 = inspectVideo({
+    videoPath: mp4, outPath: path.join(tmp, 'r2.json'),
+    subtitlesPath: singleRefPath, aspectRatio: '9:16',
+    ffprobeBin: '/mock/ffprobe', ffmpegBin: '/mock/ffmpeg', execFileSyncFn: runner,
+  });
+  assert.equal(r2.ok, true, JSON.stringify(r2.errors));
+
+  // ③ 双 Style .ass 正例
+  const assPath = path.join(tmp, 'bi.ass');
+  fs.writeFileSync(assPath, [
+    '[Script Info]',
+    'ScriptType: v4.00+',
+    'PlayResX: 1080',
+    'PlayResY: 1920',
+    'WrapStyle: 2',
+    'ScaledBorderAndShadow: yes',
+    '',
+    '[V4+ Styles]',
+    'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
+    'Style: ZH_BI,Hiragino Sans GB,54,&H00FFFFFF,&H000000FF,&H00000000,&H64000000,0,0,0,0,100,100,0,0,1,2,0,2,80,80,296,1',
+    'Style: EN_BI,Helvetica Neue,30,&H00E0E0E0,&H000000FF,&H00000000,&H64000000,0,0,0,0,100,100,0,0,1,2,0,2,80,80,236,1',
+    '',
+    '[Events]',
+    'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+    'Dialogue: 0,0:00:00.12,0:00:01.86,ZH_BI,,0,0,0,,先核对预览关键帧无误',
+    'Dialogue: 0,0:00:00.12,0:00:01.86,EN_BI,,0,0,0,,Verify preview keyframes first',
+  ].join('\n'));
+  const r3 = inspectVideo({
+    videoPath: mp4, outPath: path.join(tmp, 'r3.json'),
+    subtitlesPath: assPath, aspectRatio: '9:16',
+    ffprobeBin: '/mock/ffprobe', ffmpegBin: '/mock/ffmpeg', execFileSyncFn: runner,
+  });
+  assert.equal(r3.ok, true, JSON.stringify(r3.errors));
+  assert.equal(r3.report.subtitles.mode, 'bilingual');
+
+  // ④ 双行 .bilingual.srt 正例
+  const biSrtPath = path.join(tmp, 'demo.bilingual.srt');
+  fs.writeFileSync(biSrtPath, [
+    '1',
+    '00:00:00,120 --> 00:00:01,860',
+    '先核对预览关键帧无误',
+    'Verify preview keyframes first',
+    '',
+  ].join('\n'));
+  const r4 = inspectVideo({
+    videoPath: mp4, outPath: path.join(tmp, 'r4.json'),
+    subtitlesPath: biSrtPath, aspectRatio: '9:16',
+    ffprobeBin: '/mock/ffprobe', ffmpegBin: '/mock/ffmpeg', execFileSyncFn: runner,
+  });
+  assert.equal(r4.ok, true, JSON.stringify(r4.errors));
+  assert.equal(r4.report.subtitles.mode, 'bilingual');
+
+  // ⑤ 折行负例：单轨 \n、ASS \N、单语双行 SRT、双语 3 行 SRT、双语同语种两行 SRT
+  const irNewline = buildOfficialBilingualIrExample();
+  irNewline.spoken_track.cues[0].text = '先核对预览\n关键帧无误';
+  const eIrNl = evaluateSubtitleDocument({ parsedDoc: irNewline, aspectRatio: '9:16', durationS: 4.0 });
+  assertHasCode({ exitCode: 1, errors: eIrNl.errors }, 'SUBTITLE_MULTILINE_FORBIDDEN', 1);
+
+  const assSlashN = path.join(tmp, 'bad-slashn.ass');
+  fs.writeFileSync(assSlashN, fs.readFileSync(assPath, 'utf8').replace('先核对预览关键帧无误', '先核对\\N关键帧无误'));
+  const eAssNl = evaluateSubtitleDocument({ parsedDoc: parseSubtitleDocument(assSlashN), aspectRatio: '9:16', durationS: 4.0 });
+  assertHasCode({ exitCode: 1, errors: eAssNl.errors }, 'SUBTITLE_MULTILINE_FORBIDDEN', 1);
+
+  const singleTwoLineSrt = path.join(tmp, 'single-two.srt');
+  fs.writeFileSync(singleTwoLineSrt, '1\n00:00:00,100 --> 00:00:01,500\n第一行字幕\n第二行字幕\n');
+  const eSingle2 = evaluateSubtitleDocument({ parsedDoc: parseSubtitleDocument(singleTwoLineSrt), subtitleMode: 'zh-single', aspectRatio: '9:16', durationS: 4.0 });
+  assertHasCode({ exitCode: 1, errors: eSingle2.errors }, 'SUBTITLE_MULTILINE_FORBIDDEN', 1);
+
+  const biThreeLineSrt = path.join(tmp, 'bad3.bilingual.srt');
+  fs.writeFileSync(biThreeLineSrt, '1\n00:00:00,100 --> 00:00:01,500\n第一行中文\nSecond English\nThird extra line\n');
+  const eBi3 = evaluateSubtitleDocument({ parsedDoc: parseSubtitleDocument(biThreeLineSrt), aspectRatio: '9:16', durationS: 4.0 });
+  assertHasCode({ exitCode: 1, errors: eBi3.errors }, 'SUBTITLE_MULTILINE_FORBIDDEN', 1);
+
+  const biSameLangSrt = path.join(tmp, 'samelang.bilingual.srt');
+  fs.writeFileSync(biSameLangSrt, '1\n00:00:00,100 --> 00:00:01,500\n中文第一行\n中文第二行\n');
+  const eBiSame = evaluateSubtitleDocument({ parsedDoc: parseSubtitleDocument(biSameLangSrt), aspectRatio: '9:16', durationS: 4.0 });
+  assertHasCode({ exitCode: 1, errors: eBiSame.errors }, 'SUBTITLE_MULTILINE_FORBIDDEN', 1);
+
+  // ⑥ 同轨重叠负例 -> SUBTITLE_TIMELINE_OVERLAP
+  const irOverlap = buildOfficialBilingualIrExample();
+  irOverlap.spoken_track.cues[1].start_s = 1.5;
+  irOverlap.spoken_track.baseline_cues_sha256 = computeSpokenClockDigest(irOverlap.spoken_track.cues);
+  const eOv = evaluateSubtitleDocument({ parsedDoc: irOverlap, aspectRatio: '9:16', durationS: 4.0 });
+  assertHasCode({ exitCode: 1, errors: eOv.errors }, 'SUBTITLE_TIMELINE_OVERLAP', 1);
+});
+
+test('QC-A32: 单轨 v0.6.0 硬限（14/20 零宽限）vs 双语（15/22 顶层 warnings 宽限）vs 英文（36/44）精确边界', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dcs-qca32-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const mp4 = path.join(tmp, 'v.mp4');
+  fs.writeFileSync(mp4, buildMinimalMp4Buffer());
+  const portRunner = makeFakeExecRunner(makePortrait4sProbe());
+  const landRunner = makeFakeExecRunner(makeLandscape4sProbe());
+
+  // ① 单轨 zh-single / evaluateSubtitles：9:16 14 过 / 15 拒；16:9 20 过 / 21 拒
+  assert.equal(evaluateSubtitles({ cues: [{ start_s: 0, end_s: 1, text: '一'.repeat(14) }], aspectRatio: '9:16', durationS: 4 }).length, 0);
+  assertHasCode({ exitCode: 1, errors: evaluateSubtitles({ cues: [{ start_s: 0, end_s: 1, text: '一'.repeat(15) }], aspectRatio: '9:16', durationS: 4 }) }, 'SUBTITLE_LINE_TOO_LONG', 1);
+  assert.equal(evaluateSubtitles({ cues: [{ start_s: 0, end_s: 1, text: '一'.repeat(20) }], aspectRatio: '16:9', durationS: 4 }).length, 0);
+  assertHasCode({ exitCode: 1, errors: evaluateSubtitles({ cues: [{ start_s: 0, end_s: 1, text: '一'.repeat(21) }], aspectRatio: '16:9', durationS: 4 }) }, 'SUBTITLE_LINE_TOO_LONG', 1);
+
+  const single15Path = path.join(tmp, 'single-15.srt');
+  fs.writeFileSync(single15Path, `1\n00:00:00,100 --> 00:00:01,500\n${'一'.repeat(15)}\n`);
+  const rS15 = inspectVideo({
+    videoPath: mp4, outPath: path.join(tmp, 'r-s15.json'),
+    subtitlesPath: single15Path, subtitleMode: 'zh-single', aspectRatio: '9:16',
+    ffprobeBin: '/mock/ffprobe', ffmpegBin: '/mock/ffmpeg', execFileSyncFn: portRunner,
+  });
+  assertHasCode(rS15, 'SUBTITLE_LINE_TOO_LONG', 1);
+  assert.equal(rS15.report.warnings.length, 0);
+
+  // ② 双语模式：9:16 14 过无告警 / 15 过带顶层 SUBTITLE_LINE_NEAR_LIMIT / 16 拒
+  const makeBiIr = (aspect, zhText, enText) => {
+    const ir = buildOfficialBilingualIrExample();
+    ir.aspect_ratio = aspect;
+    if (aspect === '16:9') {
+      ir.canvas = { width: 1920, height: 1080, fps_rational: [30, 1] };
+      ir.layout.play_res_x = 1920;
+      ir.layout.play_res_y = 1080;
+      ir.layout.margin_l = 64;
+      ir.layout.margin_r = 64;
+      ir.layout.spoken_margin_v = 102;
+      ir.layout.translation_margin_v = 50;
+    }
+    ir.spoken_track.cues = [{ id: 'sc_001', start_s: 0.12, end_s: 2.0, text: zhText, lang: 'zh' }];
+    delete ir.spoken_track.words;
+    ir.spoken_track.baseline_cues_sha256 = computeSpokenClockDigest(ir.spoken_track.cues);
+    ir.translation_track.cues = [{ id: 'tc_001', ref_cue_id: 'sc_001', start_s: 0.12, end_s: 2.0, text: enText, lang: 'en' }];
+    return ir;
+  };
+
+  for (const [len, expectOk, expectWarn] of [[14, true, false], [15, true, true], [16, false, false]]) {
+    const p = path.join(tmp, `bi-916-${len}.json`);
+    fs.writeFileSync(p, JSON.stringify(makeBiIr('9:16', '一'.repeat(len), 'Short English line')));
+    const r = inspectVideo({
+      videoPath: mp4, outPath: path.join(tmp, `r-916-${len}.json`),
+      subtitlesPath: p, aspectRatio: '9:16',
+      ffprobeBin: '/mock/ffprobe', ffmpegBin: '/mock/ffmpeg', execFileSyncFn: portRunner,
+    });
+    assert.equal(r.ok, expectOk);
+    assert.equal(Object.keys(r.report.subtitles).length, 8);
+    if (expectWarn) {
+      assertHasWarning(r, 'SUBTITLE_LINE_NEAR_LIMIT');
+    } else if (expectOk) {
+      assert.deepEqual(r.report.warnings, []);
+    } else {
+      assertHasCode(r, 'SUBTITLE_LINE_TOO_LONG', 1);
+    }
+  }
+
+  for (const [len, expectOk, expectWarn] of [[20, true, false], [22, true, true], [23, false, false]]) {
+    const p = path.join(tmp, `bi-169-${len}.json`);
+    fs.writeFileSync(p, JSON.stringify(makeBiIr('16:9', '一'.repeat(len), 'Short English line')));
+    const r = inspectVideo({
+      videoPath: mp4, outPath: path.join(tmp, `r-169-${len}.json`),
+      subtitlesPath: p, aspectRatio: '16:9',
+      ffprobeBin: '/mock/ffprobe', ffmpegBin: '/mock/ffmpeg', execFileSyncFn: landRunner,
+    });
+    assert.equal(r.ok, expectOk);
+    if (expectWarn) {
+      assertHasWarning(r, 'SUBTITLE_LINE_NEAR_LIMIT');
+    } else if (expectOk) {
+      assert.deepEqual(r.report.warnings, []);
+    } else {
+      assertHasCode(r, 'SUBTITLE_LINE_TOO_LONG', 1);
+    }
+  }
+
+  // ③ 纯英文上限：9:16 36 vs 37；16:9 44 vs 45
+  const en36 = 'Verify every frame before you export';
+  assert.equal(en36.length, 36);
+  const en37 = en36 + 's';
+  assert.equal(evaluateSubtitleDocument({ parsedDoc: makeBiIr('9:16', '短中文测试', en36), aspectRatio: '9:16', durationS: 4 }).errors.length, 0);
+  assertHasCode({ exitCode: 1, errors: evaluateSubtitleDocument({ parsedDoc: makeBiIr('9:16', '短中文测试', en37), aspectRatio: '9:16', durationS: 4 }).errors }, 'SUBTITLE_LINE_TOO_LONG', 1);
+
+  const en44 = 'Verify every single keyframe before shipping';
+  assert.equal(en44.length, 44);
+  const en45 = en44 + 's';
+  assert.equal(evaluateSubtitleDocument({ parsedDoc: makeBiIr('16:9', '短中文测试', en44), aspectRatio: '16:9', durationS: 4 }).errors.length, 0);
+  assertHasCode({ exitCode: 1, errors: evaluateSubtitleDocument({ parsedDoc: makeBiIr('16:9', '短中文测试', en45), aspectRatio: '16:9', durationS: 4 }).errors }, 'SUBTITLE_LINE_TOO_LONG', 1);
+});
+
+test('QC-A33: 中英孤字、英文跨条劈词与双轨尾标点拦截', () => {
+  // ① 中文 1 字孤行 "了"
+  const irOrphanZh = buildOfficialBilingualIrExample();
+  irOrphanZh.spoken_track.cues[0].text = '了';
+  assertHasCode({ exitCode: 1, errors: evaluateSubtitleDocument({ parsedDoc: irOrphanZh, aspectRatio: '9:16', durationS: 4 }).errors }, 'SUBTITLE_ORPHAN_OR_SPLIT_WORD', 1);
+
+  // ② 英文孤立残片 "b" / "'s"
+  for (const frag of ['b', "'s"]) {
+    const irFrag = buildOfficialBilingualIrExample();
+    irFrag.translation_track.cues[0].text = frag;
+    assertHasCode({ exitCode: 1, errors: evaluateSubtitleDocument({ parsedDoc: irFrag, aspectRatio: '9:16', durationS: 4 }).errors }, 'SUBTITLE_ORPHAN_OR_SPLIT_WORD', 1);
+  }
+
+  // ③ 英文跨条连字符劈词 "Ex-" + "port"
+  const irSplit = buildOfficialBilingualIrExample();
+  irSplit.translation_track.cues = [
+    { id: 'tc_001', ref_cue_id: 'sc_001_a', start_s: 0.12, end_s: 1.86, text: 'Click Ex-', lang: 'en' },
+    { id: 'tc_002', ref_cue_id: 'sc_001_b', start_s: 1.86, end_s: 3.42, text: 'port now', lang: 'en' },
+  ];
+  assertHasCode({ exitCode: 1, errors: evaluateSubtitleDocument({ parsedDoc: irSplit, aspectRatio: '9:16', durationS: 4 }).errors }, 'SUBTITLE_ORPHAN_OR_SPLIT_WORD', 1);
+
+  // ④ 主轨无标点但译轨末尾残留句点 "click Export."
+  const irPunct = buildOfficialBilingualIrExample();
+  irPunct.translation_track.cues[0].text = 'Verify keyframes, then click Export.';
+  assertHasCode({ exitCode: 1, errors: evaluateSubtitleDocument({ parsedDoc: irPunct, aspectRatio: '9:16', durationS: 4 }).errors }, 'SUBTITLE_TRAILING_PUNCTUATION', 1);
+});
+
+test('QC-A34: { cues } 固定摘要向量、ref_cue_id/ref_cue_ids 互斥冲突与 --spoken-baseline 同构比对/错传段级拦截', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dcs-qca34-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const mp4 = path.join(tmp, 'v.mp4');
+  fs.writeFileSync(mp4, buildMinimalMp4Buffer());
+  const runner = makeFakeExecRunner(makePortrait4sProbe());
+
+  // ① 验证 §2.1 官方示例固定 SHA-256 向量 + 同构单轨 spoken.ir.json 作 --spoken-baseline 退 0
+  const official = buildOfficialBilingualIrExample();
+  assert.equal(
+    computeSpokenClockDigest(official.spoken_track.cues),
+    'c1725fc1d1b7ce9b84bba686b13f6ad92460156f45fbca48fd1cf998276d8212',
+  );
+  const spokenBaselineIr = structuredClone(official);
+  spokenBaselineIr.mode = 'zh-single';
+  spokenBaselineIr.translation_track = { enabled: false, target_language: null, source_mode: 'none', affects_spoken_clock: false, cues: [] };
+  spokenBaselineIr.layout.track_order = 'single';
+  spokenBaselineIr.layout.translation_margin_v = null;
+  spokenBaselineIr.layout.translation_font_size = null;
+
+  const biPath = path.join(tmp, 'bilingual.ir.json');
+  const basePath = path.join(tmp, 'spoken.ir.json');
+  fs.writeFileSync(biPath, JSON.stringify(official, null, 2));
+  fs.writeFileSync(basePath, JSON.stringify(spokenBaselineIr, null, 2));
+  const rOk = inspectVideo({
+    videoPath: mp4, outPath: path.join(tmp, 'r-ok.json'),
+    subtitlesPath: biPath, subtitleMode: 'bilingual', spokenBaselinePath: basePath, aspectRatio: '9:16',
+    ffprobeBin: '/mock/ffprobe', ffmpegBin: '/mock/ffmpeg', execFileSyncFn: runner,
+  });
+  assert.equal(rOk.ok, true, JSON.stringify(rOk.errors));
+  assert.equal(rOk.report.subtitles.spoken_clock_drift_ms, 0);
+
+  // ② 时钟隔离违例 -> SUBTITLE_CLOCK_ISOLATION_VIOLATION
+  const isoCases = [
+    ['同时写 ref_cue_id 与 ref_cue_ids', (d) => { d.translation_track.cues[0].ref_cue_id = 'sc_001_a'; }],
+    ['两字段均缺', (d) => { delete d.translation_track.cues[0].ref_cue_ids; }],
+    ['ref_cue_ids 仅 1 项', (d) => { d.translation_track.cues[0].ref_cue_ids = ['sc_001_a']; }],
+    ['affects_spoken_clock: true', (d) => { d.translation_track.affects_spoken_clock = true; }],
+    ['task: translate', (d) => { d.spoken_track.task = 'translate'; }],
+    ['原声重复 id', (d) => { d.spoken_track.cues[1].id = 'sc_001_a'; d.spoken_track.baseline_cues_sha256 = computeSpokenClockDigest(d.spoken_track.cues); d.translation_track.cues[0] = { id: 'tc_001', ref_cue_id: 'sc_001_a', start_s: 0.12, end_s: 1.86, text: 'Verify first', lang: 'en' }; }],
+  ];
+  for (const [label, mutate] of isoCases) {
+    const doc = buildOfficialBilingualIrExample();
+    mutate(doc);
+    const res = evaluateSubtitleDocument({ parsedDoc: doc, aspectRatio: '9:16', durationS: 4.0 });
+    assertHasCode({ exitCode: 1, errors: res.errors }, 'SUBTITLE_CLOCK_ISOLATION_VIOLATION', 1);
+    assert.ok(label);
+  }
+
+  // ③ 漂移与同构失配 -> SUBTITLE_SPOKEN_CLOCK_DRIFT
+  // 3a. 误传未拆句单段 asr.json（1 条 seg_0001 对 2 条 sc_001_a/_b）
+  const unsplitAsr = { segments: [{ id: 'seg_0001', start: 0.12, end: 3.42, text: '原句整段' }] };
+  assertHasCode({ exitCode: 1, errors: evaluateSubtitleDocument({ parsedDoc: official, aspectRatio: '9:16', durationS: 4.0, spokenBaseline: unsplitAsr }).errors }, 'SUBTITLE_SPOKEN_CLOCK_DRIFT', 1);
+
+  // 3b. baseline 缺显式 id
+  const noIdBase = [{ start_s: 0.12, end_s: 1.86 }, { start_s: 1.86, end_s: 3.42 }];
+  assertHasCode({ exitCode: 1, errors: evaluateSubtitleDocument({ parsedDoc: official, aspectRatio: '9:16', durationS: 4.0, spokenBaseline: noIdBase }).errors }, 'SUBTITLE_SPOKEN_CLOCK_DRIFT', 1);
+
+  // 3c. +1ms 与 +20ms 偏移
+  for (const delta of [0.001, 0.020]) {
+    const driftedBase = structuredClone(spokenBaselineIr);
+    driftedBase.spoken_track.cues[1].end_s = Number((3.42 + delta).toFixed(3));
+    assertHasCode({ exitCode: 1, errors: evaluateSubtitleDocument({ parsedDoc: official, aspectRatio: '9:16', durationS: 4.0, spokenBaseline: driftedBase }).errors }, 'SUBTITLE_SPOKEN_CLOCK_DRIFT', 1);
+  }
+
+  // 3d. baseline_cues_sha256 篡改
+  const tamperedDigest = buildOfficialBilingualIrExample();
+  tamperedDigest.spoken_track.baseline_cues_sha256 = '0'.repeat(64);
+  assertHasCode({ exitCode: 1, errors: evaluateSubtitleDocument({ parsedDoc: tamperedDigest, aspectRatio: '9:16', durationS: 4.0 }).errors }, 'SUBTITLE_SPOKEN_CLOCK_DRIFT', 1);
+
+  // 3e. 译文越出参考窗 +50ms
+  const transOverflowWin = buildOfficialBilingualIrExample();
+  transOverflowWin.translation_track.cues[0].end_s = 3.47;
+  assertHasCode({ exitCode: 1, errors: evaluateSubtitleDocument({ parsedDoc: transOverflowWin, aspectRatio: '9:16', durationS: 4.0 }).errors }, 'SUBTITLE_SPOKEN_CLOCK_DRIFT', 1);
+
+  // ④ 传统无 ID 字幕（.srt）配无 id baseline：自动补 SUB1..SUBN 0ms 通过 / +1ms 拒 / 重复显式 id 报隔离违例
+  const tradSrt = path.join(tmp, 'trad.srt');
+  fs.writeFileSync(tradSrt, '1\n00:00:00,120 --> 00:00:01,860\n先核对预览关键帧无误\n');
+  const rTradOk = evaluateSubtitleDocument({
+    parsedDoc: parseSubtitleDocument(tradSrt),
+    aspectRatio: '9:16',
+    durationS: 4.0,
+    spokenBaseline: [{ start_s: 0.12, end_s: 1.86 }],
+  });
+  assert.deepEqual(rTradOk.errors, []);
+  assert.equal(rTradOk.summary.spoken_clock_drift_ms, 0);
+  const rTradDrift = evaluateSubtitleDocument({
+    parsedDoc: parseSubtitleDocument(tradSrt),
+    aspectRatio: '9:16',
+    durationS: 4.0,
+    spokenBaseline: [{ start_s: 0.12, end_s: 1.861 }],
+  });
+  assertHasCode({ exitCode: 1, errors: rTradDrift.errors }, 'SUBTITLE_SPOKEN_CLOCK_DRIFT', 1);
+  const rTradDup = evaluateSubtitleDocument({
+    parsedDoc: parseSubtitleDocument(tradSrt),
+    aspectRatio: '9:16',
+    durationS: 4.0,
+    spokenBaseline: [{ id: 'DUP', start_s: 0.12, end_s: 1.0 }, { id: 'DUP', start_s: 1.0, end_s: 1.86 }],
+  });
+  assertHasCode({ exitCode: 1, errors: rTradDup.errors }, 'SUBTITLE_CLOCK_ISOLATION_VIOLATION', 1);
+});
+
+test('QC-A35: 安全区边距/WrapStyle:2（复用 SUBTITLE_OUT_OF_SAFE_ZONE 单码不双报）+ 全层级多余键/枚举/words[] 门禁', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dcs-qca35-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+  // ① 安全区违例：逐条验证唯一精确报 SUBTITLE_OUT_OF_SAFE_ZONE（errors.length === 1）
+  const badAss = path.join(tmp, 'wrap0.ass');
+  fs.writeFileSync(badAss, [
+    '[Script Info]', 'WrapStyle: 0', 'PlayResX: 1080', 'PlayResY: 1920',
+    '[V4+ Styles]', 'Format: Name, Fontname, Fontsize, MarginL, MarginR, MarginV',
+    'Style: ZH,Hiragino Sans GB,54,80,80,296',
+    '[Events]', 'Format: Start, End, Style, Text',
+    'Dialogue: 0:00:00.12,0:00:01.86,ZH,先核对预览关键帧无误',
+  ].join('\n'));
+  const rAssWrap = evaluateSubtitleDocument({ parsedDoc: parseSubtitleDocument(badAss), aspectRatio: '9:16', durationS: 4.0 });
+  assert.equal(rAssWrap.errors.length, 1);
+  assertHasCode({ exitCode: 1, errors: rAssWrap.errors }, 'SUBTITLE_OUT_OF_SAFE_ZONE', 1);
+
+  const safeZoneMutators = [
+    ['9:16 MarginL 40 < 80', '9:16', (d) => { d.layout.margin_l = 40; }],
+    ['9:16 双语轨距 20 < 48', '9:16', (d) => { d.layout.spoken_margin_v = 256; d.layout.translation_margin_v = 236; }],
+    ['16:9 MarginV 20 < 44', '16:9', (d) => {
+      d.aspect_ratio = '16:9';
+      d.canvas = { width: 1920, height: 1080, fps_rational: [30, 1] };
+      d.layout.play_res_x = 1920; d.layout.play_res_y = 1080;
+      d.layout.margin_l = 64; d.layout.margin_r = 64;
+      d.layout.spoken_margin_v = 102; d.layout.translation_margin_v = 20;
+    }],
+    ['drawn_progress_bar: true', '9:16', (d) => { d.layout.drawn_progress_bar = true; }],
+    ['双语字号比 1.08 < 1.25', '9:16', (d) => { d.layout.spoken_font_size = 40; d.layout.translation_font_size = 37; }],
+  ];
+  for (const [label, ar, fn] of safeZoneMutators) {
+    const doc = buildOfficialBilingualIrExample();
+    fn(doc);
+    const res = evaluateSubtitleDocument({ parsedDoc: doc, aspectRatio: ar, durationS: 4.0 });
+    assert.equal(res.errors.length, 1, `${label} 应仅报 1 条 SUBTITLE_OUT_OF_SAFE_ZONE，实际=${JSON.stringify(res.errors)}`);
+    assertHasCode({ exitCode: 1, errors: res.errors }, 'SUBTITLE_OUT_OF_SAFE_ZONE', 1);
+  }
+
+  // ② 全层级多余键、非法枚举、words[] 负值/逆序/越界、模式失配与 overflow_cues 非空 -> SUBTITLE_SCHEMA_OR_MODE_INVALID
+  const schemaMutators = [
+    ['子对象多余键 layout.evil', (d) => { d.layout.evil = 1; }],
+    ['spoken_track.cues[0] 多余键', (d) => { d.spoken_track.cues[0].extra = 'x'; }],
+    ['非法 mode 枚举', (d) => { d.mode = 'trilingual'; }],
+    ['非法 language 枚举', (d) => { d.spoken_track.language = 'jp'; }],
+    ['words[] 负时间戳', (d) => { d.spoken_track.words = [{ w: '先', start_s: -0.1, end_s: 0.2 }]; }],
+    ['words[] end_s < start_s', (d) => { d.spoken_track.words = [{ w: '先', start_s: 0.5, end_s: 0.4 }]; }],
+    ['words[] 相邻逆序', (d) => { d.spoken_track.words = [{ w: '先', start_s: 1.0, end_s: 1.2 }, { w: '后', start_s: 0.8, end_s: 1.1 }]; }],
+    ['words[] 越出片长', (d) => { d.spoken_track.words = [{ w: '先', start_s: 0.12, end_s: 4.5 }]; }],
+    ['bilingual 关译轨', (d) => { d.translation_track.enabled = false; }],
+    ['diagnostics.overflow_cues 非空', (d) => { d.diagnostics.overflow_cues = [{ cue_id: 'tc_001', track: 'translation', char_len: 52, limit: 36, text: 'too long' }]; }],
+  ];
+  for (const [label, fn] of schemaMutators) {
+    const doc = buildOfficialBilingualIrExample();
+    fn(doc);
+    const res = evaluateSubtitleDocument({ parsedDoc: doc, aspectRatio: '9:16', durationS: 4.0 });
+    assertHasCode({ exitCode: 1, errors: res.errors }, 'SUBTITLE_SCHEMA_OR_MODE_INVALID', 1);
+    assert.ok(label);
+  }
+});
+
+test('QC-A36: v0.6.0 存量 2 键与 v0.7.0 8 键 report.subtitles 兼容复核 + 导出 INSPECT_ALLOWED_FLAGS.size===34 核验', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dcs-qca36-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+  // ① v0.6.0 2 键报告 -> verifyQcReport + project-ctl 全部通过
+  const pV06 = path.join(tmp, 'proj-v06');
+  const { evPlan: plan06 } = setupProjectToKeyframesApproved(pV06, { title: 'v0.6.0 存量报告项目' });
+  const { reportPath: rep06Path, report: rep06 } = buildValidReportJson(pV06, { manifestPath: plan06 });
+  assert.equal(Object.keys(rep06.subtitles).length, 2);
+  assert.equal(verifyQcReport({ reportPath: rep06Path, manifestPath: plan06, projectDir: pV06 }).ok, true);
+  assert.equal(advanceProjectStage({ dir: pV06, to: 'render', evidence: rep06Path }).ok, true);
+  assert.equal(getProjectStatus({ dir: pV06 }).integrity_ok, true);
+
+  // ② v0.7.0 8 键报告 -> verifyQcReport + project-ctl 全部通过
+  const pV07 = path.join(tmp, 'proj-v07');
+  const { evPlan: plan07 } = setupProjectToKeyframesApproved(pV07, { title: 'v0.7.0 双语报告项目' });
+  const { reportPath: rep07Path, report: rep07 } = buildValidReportJson(pV07, { manifestPath: plan07 });
+  rep07.subtitles = {
+    checked: true,
+    mode: 'bilingual',
+    cue_count: 3,
+    spoken_cue_count: 2,
+    translation_cue_count: 1,
+    affects_spoken_clock: false,
+    spoken_clock_drift_ms: 0,
+    overflow_cue_count: 0,
+  };
+  rep07.report_digest = canonicalJsonSha256FromPayload(rep07, ['report_digest']);
+  fs.writeFileSync(rep07Path, JSON.stringify(rep07, null, 2));
+  assert.equal(Object.keys(rep07.subtitles).length, 8);
+  assert.equal(verifyQcReport({ reportPath: rep07Path, manifestPath: plan07, projectDir: pV07 }).ok, true);
+  assert.equal(advanceProjectStage({ dir: pV07, to: 'render', evidence: rep07Path }).ok, true);
+  assert.equal(getProjectStatus({ dir: pV07 }).integrity_ok, true);
+
+  // ③ 导出的 INSPECT_ALLOWED_FLAGS.size === 34 且 CLI 全量接受 32 旧 flag + 2 新 flag、拒绝未知 flag
+  assert.equal(INSPECT_ALLOWED_FLAGS.size, 34);
+  assert.ok(INSPECT_ALLOWED_FLAGS.has('subtitle-mode'));
+  assert.ok(INSPECT_ALLOWED_FLAGS.has('spoken-baseline'));
+
+  const boolSet = new Set(['bgm-present', 'silent', 'no-voice', 'require-faststart', 'strict-cfr', 'allow-degraded', 'json', 'help', 'h']);
+  const allFlagArgs = [];
+  for (const f of INSPECT_ALLOWED_FLAGS) {
+    if (f === 'help' || f === 'h') continue;
+    if (boolSet.has(f)) {
+      allFlagArgs.push(`--${f}`);
+    } else if (f === 'subtitle-mode') {
+      allFlagArgs.push('--subtitle-mode', 'bilingual');
+    } else if (f === 'scope') {
+      allFlagArgs.push('--scope', 'full');
+    } else if (f === 'audio-profile') {
+      allFlagArgs.push('--audio-profile', 'studio');
+    } else if (f === 'aspect-ratio') {
+      allFlagArgs.push('--aspect-ratio', '9:16');
+    } else if (['max-frames', 'max-bytes', 'min-short-edge', 'timeout-ms'].includes(f)) {
+      allFlagArgs.push(`--${f}`, '100');
+    } else if (['black-min-sec', 'silence-min-sec', 'max-silence-gap-sec', 'max-av-drift-sec', 'max-manifest-drift-sec'].includes(f)) {
+      allFlagArgs.push(`--${f}`, '0.5');
+    } else if (f === 'silence-noise-db') {
+      allFlagArgs.push('--silence-noise-db', '-38');
+    } else {
+      allFlagArgs.push(`--${f}`, path.join(tmp, `nonexistent-${f}.tmp`));
+    }
+  }
+  const cliAll34 = spawnSync(process.execPath, [VQC_SCRIPT, 'inspect', ...allFlagArgs], { encoding: 'utf8', windowsHide: true });
+  const parsedAll34 = JSON.parse(cliAll34.stdout);
+  assert.notEqual(parsedAll34.code, 'UNKNOWN_CLI_FLAG', `34 个白名单 flag 不得被判 UNKNOWN_CLI_FLAG：${cliAll34.stdout}`);
+
+  const cliUnknown = spawnSync(process.execPath, [VQC_SCRIPT, 'inspect', '--video', 'a.mp4', '--out', 'o.json', '--subtitle-mode', 'bilingual', '--spoken-baseline', 'b.json', '--bogus-flag', '--json'], { encoding: 'utf8', windowsHide: true });
+  assertHasCode({ exitCode: cliUnknown.status, ...JSON.parse(cliUnknown.stdout) }, 'UNKNOWN_CLI_FLAG', 2);
+
+  const cliBadMode = spawnSync(process.execPath, [VQC_SCRIPT, 'inspect', '--video', 'a.mp4', '--out', 'o.json', '--subtitle-mode', 'invalid-mode', '--json'], { encoding: 'utf8', windowsHide: true });
+  assertHasCode({ exitCode: cliBadMode.status, ...JSON.parse(cliBadMode.stdout) }, 'BAD_INPUT', 2);
+});
+
+test('QC-META: §3.5 + v0.7.0 全部 69 个错误码 100% 逐码实测断言覆盖核验', () => {
+  const missing = ALL_69_ERROR_CODES.filter((c) => !HIT_CODES.has(c));
+  assert.equal(ALL_69_ERROR_CODES.length, 69);
+  assert.ok(!ALL_69_ERROR_CODES.includes('SUBTITLE_LINE_NEAR_LIMIT'), '非阻断告警 SUBTITLE_LINE_NEAR_LIMIT 不得进入 ALL_69_ERROR_CODES');
+  assert.ok(!HIT_CODES.has('SUBTITLE_LINE_NEAR_LIMIT'), '非阻断告警 SUBTITLE_LINE_NEAR_LIMIT 不得进入 HIT_CODES');
   assert.deepEqual(missing, [], `以下错误码未被显式断言覆盖：${missing.join(', ')}`);
 });

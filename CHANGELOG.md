@@ -2,6 +2,17 @@
 
 本项目以附注 Git Tag（`vX.Y.Z`）为准维护版本，不引入外部运行时依赖或 `package.json`。
 
+## v0.7.0 (2026-12-25)
+
+- **新增双轨字幕 IR 契约与 `video-qc` 双语字幕硬门禁（零第三方依赖、零网络调用）**：
+  - 新增 `schemas/bilingual-captions-v1.schema.json`（Draft 2020-12 全层级 `additionalProperties: false`，显式声明可选 `spoken_track.cues[].parent_id`、`words[]` 时序边界、`translation_track.cues[]` `oneOf` 互斥 `ref_cue_id`/`ref_cue_ids` 挂靠与 `baseline_cues_sha256` 契约）；
+  - 新增 `scripts/lib/video-qc/bilingual-subtitles-rules.mjs` 并在 `scripts/video-qc.mjs` 显式导出 `INSPECT_ALLOWED_FLAGS`（`32 → 34` 项，新增 `--subtitle-mode` 与 `--spoken-baseline`），支持 `.json` 双轨 IR / 旧单轨、双 `Style` `.ass` 与 `.srt`/`.vtt`/`.bilingual.srt` 多格式解析；
+  - 新增 4 个阻断型错误码（`SUBTITLE_SCHEMA_OR_MODE_INVALID`、`SUBTITLE_CLOCK_ISOLATION_VIOLATION`、`SUBTITLE_SPOKEN_CLOCK_DRIFT`，并复用同仓 `component-gate.mjs` 的 `SUBTITLE_OUT_OF_SAFE_ZONE`）组成 69 码闭集；双语宽限档告警 `SUBTITLE_LINE_NEAR_LIMIT` 仅归入顶层 `report.warnings` 且仅在 `bilingual` 生效，单轨模式与 `evaluateSubtitles()` 100% 保持 `v0.6.0` 硬限（`14/20`）兼容；
+  - `schemas/video-qc-report.schema.json` 与 `validateQcReportSchema` 的 `subtitles` 字段升级为 `oneOf`（同时兼容 `v0.6.0` 存量 2 键与 `v0.7.0` 8 键摘要，顶层 27 键不变）。
+- **文档与测试覆盖**：
+  - 同步更新 `SKILL.md`、`README.md`、`references/01-workflow-and-state-gates.md`、`references/04-audio-and-stems.md`；
+  - `tests/video-qc.test.mjs` 原样保留既有 34 组用例，新增 `QC-A31`–`QC-A36`（`40` 组用例、`69/69` 错误码全命中）；`tests/skill-compliance.test.mjs` 新增独立 Draft 2020-12 `*.schema.json` 校验段。
+
 ## v0.6.0 (2026-12-25)
 
 - **新增轻量纯 Node.js `video-qc` 成片音画质检模块（零第三方依赖、零网络调用、零二进制）**：

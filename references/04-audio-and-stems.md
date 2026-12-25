@@ -35,7 +35,7 @@
 | **静音与默认轨门禁** | 单段非片尾死静音 `≤ 2.50s`、占比 `≤ 45%`、严格唯一默认音轨 | 同左；离线规则若传 `p_real` 须在 `[0.90, 1.00]` | `ebur128` 必须取末尾 `Summary:` 段防误抓首帧 `-70.0 LUFS`；EOF 悬空静音自动闭合 |
 | **动作音效（SFX）** | 仅用 `CC0` 物理音效，严禁每两秒电子蜂鸣 | 同左；成片须配合 `earshot` 做逐句四项实听验真 | 机器质检报告恒为 `human_approved: false`，不能替代人工听审 |
 
-> 命令行实测：`node scripts/video-qc.mjs inspect --video <proj>/final.mp4 --manifest <proj>/storyboard-manifest.json --audio-profile studio --out <proj>/video-qc-report.json --json`（切 `project` 档带 BGM 时追加 `--audio-profile project --bgm-present --voice-track <proj>/audio/voice-master.wav`）。
+> 命令行实测：`node scripts/video-qc.mjs inspect --video <proj>/final.mp4 --manifest <proj>/storyboard-manifest.json --audio-profile studio --out <proj>/video-qc-report.json --json`（切 `project` 档带 BGM 时追加 `--audio-profile project --bgm-present --voice-track <proj>/audio/voice-master.wav`；双语字幕校验追加 `--subtitles <bilingual.ir.json> --subtitle-mode bilingual --spoken-baseline <spoken.ir.json>`，原声母钟与译文展示物理隔离，`spoken_clock_drift_ms` 须为 `0`，安全区越界与 `component-gate.mjs` 共用错误码 `SUBTITLE_OUT_OF_SAFE_ZONE`）。
 
 ## 4. 人声分轨与降噪的适用位置及硬边界
 

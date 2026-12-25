@@ -1,0 +1,245 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://oldbulls.dev/schemas/director-cut-studio/bilingual-captions-v1.schema.json",
+  "title": "director-cut-studio bilingual captions IR (v1)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "kind",
+    "mode",
+    "aspect_ratio",
+    "canvas",
+    "spoken_track",
+    "translation_track",
+    "layout",
+    "diagnostics"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "integer",
+      "const": 1
+    },
+    "kind": {
+      "type": "string",
+      "const": "director-cut-studio.bilingual-captions"
+    },
+    "mode": {
+      "type": "string",
+      "enum": ["zh-single", "en-single", "bilingual"]
+    },
+    "aspect_ratio": {
+      "type": "string",
+      "enum": ["9:16", "16:9", "1:1", "4:5"]
+    },
+    "canvas": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["width", "height", "fps_rational"],
+      "properties": {
+        "width": { "type": "integer", "minimum": 1 },
+        "height": { "type": "integer", "minimum": 1 },
+        "fps_rational": {
+          "type": "array",
+          "prefixItems": [
+            { "type": "integer", "minimum": 1 },
+            { "type": "integer", "minimum": 1 }
+          ],
+          "minItems": 2,
+          "maxItems": 2,
+          "items": false
+        }
+      }
+    },
+    "spoken_track": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "language",
+        "source_mode",
+        "task",
+        "translate_to_en",
+        "baseline_cues_sha256",
+        "cues"
+      ],
+      "properties": {
+        "language": {
+          "type": "string",
+          "enum": ["zh", "en", "mixed"]
+        },
+        "source_mode": {
+          "type": "string",
+          "enum": ["asr_word_aligned", "srt_estimated", "manual_locked"]
+        },
+        "task": {
+          "type": "string",
+          "const": "transcribe"
+        },
+        "translate_to_en": {
+          "type": "boolean",
+          "const": false
+        },
+        "baseline_cues_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "cues": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "start_s", "end_s", "text"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "parent_id": { "type": "string", "minLength": 1 },
+              "start_s": { "type": "number", "minimum": 0 },
+              "end_s": { "type": "number", "exclusiveMinimum": 0 },
+              "text": { "type": "string", "minLength": 1 },
+              "lang": { "type": "string", "enum": ["zh", "en", "mixed"] }
+            }
+          }
+        },
+        "words": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["w", "start_s", "end_s"],
+            "properties": {
+              "w": { "type": "string", "minLength": 1 },
+              "start_s": { "type": "number", "minimum": 0 },
+              "end_s": { "type": "number", "minimum": 0 },
+              "probability": { "type": "number", "minimum": 0, "maximum": 1 }
+            }
+          }
+        }
+      }
+    },
+    "translation_track": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled",
+        "target_language",
+        "source_mode",
+        "affects_spoken_clock",
+        "cues"
+      ],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "target_language": {
+          "type": ["string", "null"],
+          "enum": ["en", "zh", null]
+        },
+        "source_mode": {
+          "type": "string",
+          "enum": ["none", "external_translation", "paired_srt_second_line"]
+        },
+        "affects_spoken_clock": {
+          "type": "boolean",
+          "const": false
+        },
+        "cues": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "start_s", "end_s", "text"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "ref_cue_id": { "type": "string", "minLength": 1 },
+              "ref_cue_ids": {
+                "type": "array",
+                "minItems": 2,
+                "uniqueItems": true,
+                "items": { "type": "string", "minLength": 1 }
+              },
+              "start_s": { "type": "number", "minimum": 0 },
+              "end_s": { "type": "number", "exclusiveMinimum": 0 },
+              "text": { "type": "string", "minLength": 1 },
+              "lang": { "type": "string", "enum": ["en", "zh"] }
+            },
+            "oneOf": [
+              {
+                "required": ["ref_cue_id"],
+                "not": { "required": ["ref_cue_ids"] }
+              },
+              {
+                "required": ["ref_cue_ids"],
+                "not": { "required": ["ref_cue_id"] }
+              }
+            ]
+          }
+        }
+      }
+    },
+    "layout": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "track_order",
+        "wrap_style",
+        "scaled_border_and_shadow",
+        "drawn_progress_bar",
+        "native_chapters_only",
+        "play_res_x",
+        "play_res_y",
+        "margin_l",
+        "margin_r",
+        "spoken_margin_v",
+        "translation_margin_v",
+        "spoken_font_size",
+        "translation_font_size"
+      ],
+      "properties": {
+        "track_order": {
+          "type": "string",
+          "enum": ["zh_top_en_bottom", "en_top_zh_bottom", "single"]
+        },
+        "wrap_style": { "type": "integer", "const": 2 },
+        "scaled_border_and_shadow": { "type": "boolean" },
+        "drawn_progress_bar": { "type": "boolean", "const": false },
+        "native_chapters_only": { "type": "boolean", "const": true },
+        "play_res_x": { "type": "integer", "minimum": 1 },
+        "play_res_y": { "type": "integer", "minimum": 1 },
+        "margin_l": { "type": "integer", "minimum": 0 },
+        "margin_r": { "type": "integer", "minimum": 0 },
+        "spoken_margin_v": { "type": "integer", "minimum": 0 },
+        "translation_margin_v": { "type": ["integer", "null"], "minimum": 1 },
+        "spoken_font_size": { "type": "integer", "minimum": 1 },
+        "translation_font_size": { "type": ["integer", "null"], "minimum": 1 }
+      }
+    },
+    "diagnostics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rebalanced_orphan_count",
+        "stripped_trailing_punct_count",
+        "spoken_clock_drift_ms",
+        "overflow_cues"
+      ],
+      "properties": {
+        "rebalanced_orphan_count": { "type": "integer", "minimum": 0 },
+        "stripped_trailing_punct_count": { "type": "integer", "minimum": 0 },
+        "spoken_clock_drift_ms": { "type": "integer", "minimum": 0 },
+        "overflow_cues": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["cue_id", "track", "char_len", "limit", "text"],
+            "properties": {
+              "cue_id": { "type": "string", "minLength": 1 },
+              "track": { "type": "string", "enum": ["spoken", "translation"] },
+              "char_len": { "type": "integer", "minimum": 0 },
+              "limit": { "type": "integer", "minimum": 1 },
+              "text": { "type": "string" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

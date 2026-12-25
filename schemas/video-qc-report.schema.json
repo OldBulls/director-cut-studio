@@ -239,13 +239,44 @@
       }
     },
     "subtitles": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["checked", "cue_count"],
-      "properties": {
-        "checked": { "type": "boolean" },
-        "cue_count": { "type": "integer", "minimum": 0 }
-      }
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["checked", "cue_count"],
+          "properties": {
+            "checked": { "type": "boolean" },
+            "cue_count": { "type": "integer", "minimum": 0 }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "checked",
+            "mode",
+            "cue_count",
+            "spoken_cue_count",
+            "translation_cue_count",
+            "affects_spoken_clock",
+            "spoken_clock_drift_ms",
+            "overflow_cue_count"
+          ],
+          "properties": {
+            "checked": { "type": "boolean" },
+            "mode": {
+              "type": ["string", "null"],
+              "enum": ["zh-single", "en-single", "bilingual", null]
+            },
+            "cue_count": { "type": "integer", "minimum": 0 },
+            "spoken_cue_count": { "type": "integer", "minimum": 0 },
+            "translation_cue_count": { "type": "integer", "minimum": 0 },
+            "affects_spoken_clock": { "type": ["boolean", "null"] },
+            "spoken_clock_drift_ms": { "type": ["integer", "null"], "minimum": 0 },
+            "overflow_cue_count": { "type": "integer", "minimum": 0 }
+          }
+        }
+      ]
     },
     "chapters": {
       "type": "object",

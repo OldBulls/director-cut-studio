@@ -4,6 +4,23 @@
 import { EXIT_BAD_INPUT, EXIT_GATE_FAIL, EXIT_OK } from '../fs-safe.mjs';
 import { domainDigest } from './canonical.mjs';
 import { extractMeaningfulCore, stripInvisibleChars, validateReasonText } from './reason-guard.mjs';
+import {
+  BILINGUAL_CAPTIONS_KIND,
+  computeSpokenClockDigest,
+  evaluateSubtitleDocument,
+  extractBaselineCues,
+  parseAssContent,
+  parseSubtitleDocument,
+} from './bilingual-subtitles-rules.mjs';
+
+export {
+  BILINGUAL_CAPTIONS_KIND,
+  computeSpokenClockDigest,
+  evaluateSubtitleDocument,
+  extractBaselineCues,
+  parseAssContent,
+  parseSubtitleDocument,
+};
 
 function gcdBigInt(a, b) {
   let x = a < 0n ? -a : a;
@@ -695,11 +712,21 @@ export function evaluateTimelineAndAudioRules(inputObj) {
 
   if (inputObj.subtitles !== undefined) {
     const sub = inputObj.subtitles;
-    const cues = Array.isArray(sub) ? sub : sub?.cues;
-    const aspectRatio = Array.isArray(sub) ? '16:9' : (sub?.aspect_ratio || '16:9');
-    const durationS = Array.isArray(sub) ? null : (sub?.duration_s ?? null);
-    const voiceDeclared = Array.isArray(sub) ? false : Boolean(sub?.voice_declared);
-    errors.push(...evaluateSubtitles({ cues, aspectRatio, durationS, voiceDeclared }));
+    if (sub && typeof sub === 'object' && !Array.isArray(sub) && sub.kind === BILINGUAL_CAPTIONS_KIND) {
+      const subRes = evaluateSubtitleDocument({
+        parsedDoc: sub,
+        aspectRatio: sub.aspect_ratio || '16:9',
+        durationS: inputObj.duration_s ?? null,
+        spokenBaseline: inputObj.spoken_baseline ?? null,
+      });
+      errors.push(...subRes.errors);
+    } else {
+      const cues = Array.isArray(sub) ? sub : sub?.cues;
+      const aspectRatio = Array.isArray(sub) ? '16:9' : (sub?.aspect_ratio || '16:9');
+      const durationS = Array.isArray(sub) ? null : (sub?.duration_s ?? null);
+      const voiceDeclared = Array.isArray(sub) ? false : Boolean(sub?.voice_declared);
+      errors.push(...evaluateSubtitles({ cues, aspectRatio, durationS, voiceDeclared }));
+    }
   }
 
   if (inputObj.chapters !== undefined) {
