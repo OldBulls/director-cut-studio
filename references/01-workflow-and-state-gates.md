@@ -62,4 +62,6 @@ brief ──► breakdown ──► plan ──► keyframes ──► render �
 | `official_evidence` | 公开规范条款、学术论文、官方公告、真实后台账单截图 | 必须使用真实来源并标注出处；**严禁伪造看似官网、权威媒体或系统后台的假网页/假界面** |
 | `sourced_chart` | 成本递增曲线、实测跑分对比、市场统计图表 | 图形几何比例必须由真实数值驱动并在画内注明口径来源，严禁编造无出处统计数字 |
 | `real_footage` | 真人出镜口播（A-roll）、产品硬件实拍、现场纪实画面 | 保持人物眼神、口型与自然气口连贯，无关路人或未授权他人在场画面不上屏 |
-| `optional_gen_media` | 纯氛围隐喻空镜、无文字物理场景示意（默认关闭） | **必须先过预算授权闸门**；严禁让生图/生视频模型直接绘制汉字、品牌名、精确数字或充当实机操作证据 |
+| `optional_gen_media` | 纯氛围隐喻空镜、无文字物理场景示意（默认关闭） | **必须先过预算授权闸门**（含 Google Flow 生成视频：预算授权 = `flow.approvalId`）；严禁让生图/生视频模型直接绘制汉字、品牌名、精确数字或充当实机操作证据 |
+
+> `optional_gen_media` 段**必须**带 `beat_id`，且该 beat 的 `allowedRoutes` 必须包含 `optional_gen_media`（否则 `FLOW_BEAT_MISSING` / `BEAT_UNKNOWN` / `ROUTE_NOT_ALLOWED_FOR_BEAT` / `STRUCTURE_NOT_FOUND`）。Google Flow 段还必须带 `flow.{jobId,attempt,outputIndex,assetId,approvalId,muted:true}`、顶层 `audio:"muted"`，并过 `component-gate` 的 13 条 Flow 真校验（`FLOW_APPROVAL_MISSING` / `FLOW_ASSET_NOT_USABLE` / `FLOW_SOURCE_SHA_MISMATCH` 等，见 `scripts/component-gate.mjs`）。

@@ -40,6 +40,7 @@
 director-cut-studio/
 ├── SKILL.md                  # 技能主入口与触发规则
 ├── README.md                 # 本说明文档
+├── CHANGELOG.md              # 版本变更日志
 ├── LICENSE                   # MIT License (Copyright (c) 2026 OldBulls)
 ├── THIRD_PARTY_NOTICES.md    # 许可说明与外部工具参考边界
 ├── references/               # 01–10 状态门禁、拆解、选型、音频、外部工具、模板、审美、A/B-Roll 与深看飞轮指南
@@ -61,7 +62,7 @@ director-cut-studio/
 │   ├── ref-breakdown.mjs     # 参考视频拆解（含 14 维 craft_anatomy）、合规校验与 Markdown 导出
 │   ├── flywheel-digest.mjs   # 零内置 HTTP 调用的三源离线深看拆片（配额与地址双层守卫）
 │   ├── component-recommender.mjs # 产品简报转分镜需求单（build-brief）与官方 46+157 只读推荐（recommend）
-│   ├── component-gate.mjs    # 七步强校验门禁（哈希白名单、产品 A/B-Roll 证据、许可等值与 Apache 署名）
+│   ├── component-gate.mjs    # 强校验门禁（哈希白名单、产品 A/B-Roll 证据、许可等值与 Apache 署名、optional_gen_media 13 项 Flow 真校验与 beat 路由核验）
 │   └── keyframe-manifest.mjs # 关键帧/接缝清单、SHA-256 校验与可选 FFmpeg 网格图
 └── tests/                    # Node 原生 node:test 跨平台单元测试与合规自检
 ```
@@ -101,6 +102,8 @@ node scripts/component-recommender.mjs recommend --brief ./my-video/storyboard-b
 node scripts/component-gate.mjs check --manifest ./my-video/storyboard-manifest.json --product-brief ./my-video/product-brief.json --catalog <video-components>/catalog.json --shot-index <video-components>/shot-cards-index.json --stage plan --json
 node scripts/component-gate.mjs check --mode legacy-knowledge --manifest ./my-video/storyboard-manifest.json --stage plan --catalog ./assets/mechanisms/catalog.json --json
 node scripts/component-gate.mjs check --mode legacy-knowledge --manifest ./my-video/storyboard-manifest.json --stage keyframes --catalog ./assets/mechanisms/catalog.json --json
+# 含 optional_gen_media（Google Flow 按需空镜）段时可显式传入 --flow-home / --flow-sources（缺省自动按 manifest 相对位置推导）
+node scripts/component-gate.mjs check --mode legacy-knowledge --manifest ./my-video/storyboard-manifest.json --stage plan --catalog ./assets/mechanisms/catalog.json --flow-home ./_flow --flow-sources ./my-video/flow/sources.json --json
 
 # 5. 参考片 L0 离线深看拆片与关键帧抽帧核验
 node scripts/flywheel-digest.mjs --source-adapter direct-input --file ./sample-12s.mp4 --out-dir ./fw-out --json

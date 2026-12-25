@@ -32,7 +32,8 @@
       "allowedRoutes": [
         "parametric-code",
         "real_capture",
-        "official_evidence"
+        "official_evidence",
+        "optional_gen_media"
       ],
       "mechanismGroups": [
         "双态反差对比",

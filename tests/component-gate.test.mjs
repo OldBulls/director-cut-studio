@@ -12,6 +12,7 @@ import {
   validateCatalogEntryCompliance,
 } from '../scripts/component-gate.mjs';
 import { sha256File } from '../scripts/lib/fs-safe.mjs';
+import { makeFlowFixture } from './flow-fixture.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SCRIPT = path.join(ROOT, 'scripts', 'component-gate.mjs');
@@ -315,8 +316,19 @@ test('component-gate: 严格对齐 6 类标准 visual_route 枚举、非参数�
       visible_action: '无文字暗场桌面氛围空镜过渡（已获预算授权）',
     },
   ];
-  const okSixPath = path.join(tmp, 'six-routes.json');
-  fs.writeFileSync(okSixPath, JSON.stringify({ schemaVersion: 1, segments: allSixSegments }, null, 2), 'utf8');
+  // optional_gen_media 现在必须过 Google Flow 13 条真校验 → 给 SEG06 补一份合法 Flow 夹具
+  const sixDir = path.join(tmp, 'six');
+  const sixFx = makeFlowFixture({ dir: sixDir });
+  const sixFlowSeg = sixFx.manifest.segments[0];
+  allSixSegments[5] = {
+    ...allSixSegments[5],
+    beat_id: sixFlowSeg.beat_id,
+    source_file: sixFlowSeg.source_file,
+    audio: 'muted',
+    flow: sixFlowSeg.flow,
+  };
+  const okSixPath = sixFx.manifestPath;
+  fs.writeFileSync(okSixPath, JSON.stringify({ schemaVersion: 1, structure_id: 'myth-vs-truth-split', segments: allSixSegments }, null, 2), 'utf8');
   const okSixRes = runComponentGate({
     manifestPath: okSixPath,
     stage: 'plan',

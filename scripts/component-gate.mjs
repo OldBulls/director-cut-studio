@@ -74,6 +74,8 @@ const ALLOWED_CLI_FLAGS = new Set([
   'json',
   'help',
   'h',
+  'flow-home',
+  'flow-sources',
 ]);
 
 const BARE_TEXT_FALLBACK_RE = /^(?:纯大字页|大字报|白底黑字|纯文字页|通用模板|大字卡)$/i;
@@ -330,6 +332,149 @@ function validateProductBrief(brief, errors) {
   return { claimIds: res.claimIds, claimProofMap: res.claimProofMap };
 }
 
+const SAFE_STRUCTURE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9-]*$/;
+const SAFE_APPROVAL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+function validateBeatRoute({ sid, beatId, rawRoute, manifest, fsMod = fs }) {
+  const errs = [];
+  const structureId = String(manifest.structure_id || '').trim();
+  const structuresDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../assets/structures');
+  if (!structureId || !SAFE_STRUCTURE_ID_RE.test(structureId)) {
+    errs.push({ code: 'STRUCTURE_NOT_FOUND', segmentId: sid, message: `${sid} 引用的 structure_id 非法或缺失：${structureId || '(空)'}` });
+    return errs;
+  }
+  const structPath = path.resolve(structuresDir, `${structureId}.json`);
+  let struct = null;
+  try {
+    if (fsMod.existsSync(structPath)) struct = JSON.parse(fsMod.readFileSync(structPath, 'utf8'));
+  } catch { struct = null; }
+  if (!struct) {
+    errs.push({ code: 'STRUCTURE_NOT_FOUND', segmentId: sid, message: `${sid} 引用的 structure 文件不存在：${structPath}` });
+    return errs;
+  }
+  const beats = Array.isArray(struct.beats) ? struct.beats : [];
+  const beat = beats.find((b) => b && b.beatId === beatId);
+  if (!beat) {
+    errs.push({ code: 'BEAT_UNKNOWN', segmentId: sid, message: `${sid} 的 beat_id=${beatId} 不在结构 ${structureId} 的 beats 里` });
+  } else if (!Array.isArray(beat.allowedRoutes) || !beat.allowedRoutes.includes(rawRoute)) {
+    errs.push({ code: 'ROUTE_NOT_ALLOWED_FOR_BEAT', segmentId: sid, message: `${sid} 的 beat ${beatId} 的 allowedRoutes 不含 ${rawRoute}` });
+  }
+  return errs;
+}
+
+/**
+ * optional_gen_media（Google Flow 段）13 条真校验（A22 / A27）。
+ * 返回 errors[]（与既有 gate 同路：任一不过 → exit 1）。
+ */
+export function validateOptionalGenMediaSegment({
+  seg, sid, manifest, manifestDir, flowHome, flowSources, fsMod = fs, platform = process.platform,
+}) {
+  const errs = [];
+  const push = (code, message) => errs.push({ code, segmentId: sid, message });
+  const readJsonSafe = (p) => {
+    try {
+      if (!fsMod.existsSync(p)) return null;
+      return JSON.parse(fsMod.readFileSync(p, 'utf8'));
+    } catch { return null; }
+  };
+
+  const f = seg.flow;
+  const hasFlow = f && typeof f === 'object';
+  const apId = hasFlow ? String(f.approvalId || '').trim() : '';
+  const assetId = hasFlow ? String(f.assetId || '').trim() : '';
+  const jobId = hasFlow ? String(f.jobId || '').trim() : '';
+  const flowFieldsOk = hasFlow
+    && apId
+    && assetId
+    && jobId
+    && f.attempt !== undefined && f.attempt !== null
+    && f.outputIndex !== undefined && f.outputIndex !== null;
+  if (!flowFieldsOk) {
+    push('FLOW_FIELDS_MISSING', `${sid} 的 optional_gen_media 段缺少 flow.{approvalId,assetId,jobId,attempt,outputIndex}（或 flow 块不存在）`);
+  }
+
+  // 2) 静音硬约束
+  if (!hasFlow || f.muted !== true || seg.audio !== 'muted') {
+    push('FLOW_AUDIO_NOT_MUTED', `${sid} 的 Flow 段必须 flow.muted===true 且 audio==='muted'`);
+  }
+
+  // 3–5, 10) approval
+  if (apId) {
+    if (!SAFE_APPROVAL_ID_RE.test(apId)) {
+      push('FLOW_APPROVAL_MISSING', `${sid} 的 approvalId 含非法路径字符：${apId}`);
+    } else {
+      const apPath = path.join(flowHome, 'approvals', `${apId}.json`);
+      const ap = readJsonSafe(apPath);
+      if (!ap) {
+        push('FLOW_APPROVAL_MISSING', `${sid} 的 approval 文件不存在：${apPath}`);
+      } else {
+        if (ap.state === 'void') push('FLOW_APPROVAL_VOID', `${sid} 的 approval state=void，已作废`);
+        if (!Array.isArray(ap.jobIds) || !ap.jobIds.includes(f.jobId)) {
+          push('FLOW_APPROVAL_JOB_MISMATCH', `${sid} 的 approval.jobIds 不含 jobId=${f.jobId}`);
+        }
+        if (String(ap.project || '') !== path.basename(manifestDir)) {
+          push('FLOW_APPROVAL_PROJECT_MISMATCH', `${sid} 的 approval.project=${ap.project || '(空)'} 与 manifest 目录名 ${path.basename(manifestDir)} 不符`);
+        }
+      }
+    }
+  }
+
+  // 6–9, 11–12) sources + 文件 sha
+  if (assetId) {
+    const src = readJsonSafe(flowSources);
+    const asset = src && Array.isArray(src.assets) ? src.assets.find((a) => a && a.id === assetId) : null;
+    if (!asset) {
+      push('FLOW_ASSET_MISSING', `${sid} 的 assetId=${assetId} 不在 flow sources：${flowSources}`);
+    } else {
+      if (!(asset.usable === true && asset.qc && asset.qc.verdict === 'pass')) {
+        push('FLOW_ASSET_NOT_USABLE', `${sid} 的 asset usable!==true 或 qc.verdict!=='pass'`);
+      }
+      if (asset.audio !== 'muted') push('FLOW_AUDIO_NOT_MUTED', `${sid} 的 asset.audio !== 'muted'`);
+      if (
+        String(asset.jobId || '') !== jobId
+        || Number(asset.attempt) !== Number(f.attempt)
+        || Number(asset.outputIndex) !== Number(f.outputIndex)
+        || String(asset.approvalId || '') !== apId
+      ) {
+        push('FLOW_ASSET_MISMATCH', `${sid} 的 asset 的 jobId/attempt/outputIndex/approvalId 与 seg.flow.* 不一致`);
+      }
+      const flowDir = path.dirname(flowSources);
+      const segFile = String(seg.source_file || '').trim();
+      if (!segFile) {
+        push('FLOW_SOURCE_FILE_MISMATCH', `${sid} 缺少 source_file`);
+      } else {
+        const segAbs = path.resolve(manifestDir, segFile);
+        const assetAbs = path.resolve(flowDir, String(asset.file || ''));
+        const sameFile = platform === 'win32'
+          ? segAbs.toLowerCase() === assetAbs.toLowerCase()
+          : segAbs === assetAbs;
+        if (!sameFile) {
+          push('FLOW_SOURCE_FILE_MISMATCH', `${sid} 的 source_file 与 asset.file 不是同一文件：${segAbs} ≠ ${assetAbs}`);
+        } else {
+          try {
+            const actual = sha256File(segAbs, fsMod);
+            if (String(actual).toLowerCase() !== String(asset.sha256 || '').toLowerCase()) {
+              push('FLOW_SOURCE_SHA_MISMATCH', `${sid} 的 source_file sha256 与 asset.sha256 不一致`);
+            }
+          } catch {
+            push('FLOW_SOURCE_SHA_MISMATCH', `${sid} 的 source_file 读不到，无法校验 sha256：${segAbs}`);
+          }
+        }
+      }
+    }
+  }
+
+  // 13) beat_id + allowedRoutes
+  const beatId = String(seg.beat_id || '').trim();
+  if (!beatId) {
+    push('FLOW_BEAT_MISSING', `${sid} 的 optional_gen_media 段缺少 beat_id`);
+  } else {
+    errs.push(...validateBeatRoute({ sid, beatId, rawRoute: seg.visual_route, manifest, fsMod }));
+  }
+
+  return errs;
+}
+
 export function runComponentGate({
   manifestPath,
   manifestObj = null,
@@ -340,6 +485,8 @@ export function runComponentGate({
   productBriefPath = '',
   projectDir = '',
   hashesPath = OFFICIAL_HASHES_PATH,
+  flowHome = '',
+  flowSources = '',
   fsMod = fs,
   platform = process.platform,
 } = {}) {
@@ -427,6 +574,9 @@ export function runComponentGate({
 
   const absManifest = path.resolve(manifestPath);
   const manifestDir = path.dirname(absManifest);
+  // 缺省在 runComponentGate 内部由 manifestPath 推导（project-ctl 三处直调自动生效）
+  const flowHomeDir = flowHome ? path.resolve(flowHome) : path.resolve(manifestDir, '..', '_flow');
+  const flowSourcesPath = flowSources ? path.resolve(flowSources) : path.join(manifestDir, 'flow', 'sources.json');
   const manifest = manifestObj !== null ? manifestObj : readJsonFile(absManifest, fsMod);
   const catalog = loadMechanismCatalogFromData(catTrust.data, catTrust.absPath);
 
@@ -839,6 +989,17 @@ export function runComponentGate({
       });
     }
 
+    // 6.2b optional_gen_media → Google Flow 13 条真校验；其余带 beat_id 的段同样校验 allowedRoutes
+    if (routeValid && rawRoute === 'optional_gen_media') {
+      errors.push(...validateOptionalGenMediaSegment({
+        seg, sid, manifest, manifestDir, flowHome: flowHomeDir, flowSources: flowSourcesPath, fsMod, platform,
+      }));
+    } else if (routeValid && String(seg.beat_id || '').trim()) {
+      errors.push(...validateBeatRoute({
+        sid, beatId: String(seg.beat_id).trim(), rawRoute, manifest, fsMod,
+      }));
+    }
+
     // 6.3 parametric-code 候选校验（对每一个 selected + rejected 候选按 a..f 子序执行）
     const isExempt = routeValid && EXEMPT_CANDIDATE_ROUTES.has(rawRoute);
     if (routeValid && !isExempt) {
@@ -1149,6 +1310,7 @@ function printHelp() {
       '    [--product-brief <product-brief.json>] \\',
       '    [--project-dir <director-project-dir>] \\',
       '    [--stage plan|keyframes] [--json]',
+      '    [--flow-home <_flow 目录>] [--flow-sources <flow/sources.json>]',
       '',
       '说明：强制校验官方 Canonical JSON 哈希白名单、产品 A/B-Roll 证据对账（或纯知识 legacy-knowledge）、Top-3 候选理由、许可等值与 Apache 署名、去重上限及 keyframes 验真。',
     ].join('\n')
@@ -1184,6 +1346,8 @@ if (isMain) {
       shotIndexPath: flags['shot-index'] || '',
       productBriefPath: flags['product-brief'] || '',
       projectDir: flags['project-dir'] || '',
+      flowHome: flags['flow-home'] || '',
+      flowSources: flags['flow-sources'] || '',
     });
     emitResult(res, { asJson: Boolean(flags.json) });
     process.exit(res.exitCode);

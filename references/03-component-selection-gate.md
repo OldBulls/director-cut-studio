@@ -4,7 +4,7 @@
 
 ## 1. 按「可见对象与动作」检索并强制比较 Top-3 候选
 
-在编写 `storyboard-manifest.json`（模板见 `schemas/storyboard-manifest.template.json`）时，每个分段（`segments[]`）都必须显式填写 `references/01-workflow-and-state-gates.md` 定义的 6 个合法 `visual_route` 枚举值之一（留空或写未定义值直接报错退出 `1`）。其中 `parametric-code` 段落必须强制比较 Top-3 候选，其余 5 类非参数化真源路由（`real_capture`、`official_evidence`、`sourced_chart`、`real_footage`、`optional_gen_media`）豁免候选数量要求但仍须写清 `visible_action` 并通过关键帧验真：
+在编写 `storyboard-manifest.json`（模板见 `schemas/storyboard-manifest.template.json`）时，每个分段（`segments[]`）都必须显式填写 `references/01-workflow-and-state-gates.md` 定义的 6 个合法 `visual_route` 枚举值之一（留空或写未定义值直接报错退出 `1`）。其中 `parametric-code` 段落必须强制比较 Top-3 候选，其余 5 类非参数化真源路由（`real_capture`、`official_evidence`、`sourced_chart`、`real_footage`、`optional_gen_media`）豁免候选数量要求但仍须写清 `visible_action` 并通过关键帧验真；其中 `optional_gen_media`（含 Google Flow 生成视频）还必须带 `beat_id` 且过 `flow.approvalId` 预算授权闸门与 13 条 Flow 真校验（无 approval / void / usable:false / 未静音 → exit 1）：
 
 1. **先写 `visible_action`（观众眼见的物理变化）**：
    - 错误示范：直接照抄旁白「这一步我们介绍系统的性价比优势」。

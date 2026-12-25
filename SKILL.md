@@ -20,7 +20,7 @@ description: 面向知识口播与产品宣传视频的导演编排与质量门�
 
 1. **母钟未锁禁出整片**：禁止用慢推、死定格去硬凑未录音的估算时长。
 2. **双轨文本隔离与无偏发音盲转**：屏幕展示 `display_text` 与送配音 `tts_text` 物理分离；发音准度检查**必须用 `initial_prompt=None` 无偏盲转**并单独切片核对英文专有名词，严禁喂台词提示「脑补纠错」，严禁为跑分篡改配音底层采样参数毁掉自然音色。
-3. **标准六路路由与逐段 Top-3 候选比较**：每段 `visual_route` 必须取 `references/01` 定义的 6 个合法枚举值之一（留空或未定义值直接阻断）；其中 `parametric-code` 段必须按「观众眼见的对象与动作（`visible_action`）」登记至少 3 个候选的具体采纳/淘汰理由，严禁偷懒退化成纯大字 PPT 页。
+3. **标准六路路由与逐段 Top-3 候选比较**：每段 `visual_route` 必须取 `references/01` 定义的 6 个合法枚举值之一（留空或未定义值直接阻断）；其中 `parametric-code` 段必须按「观众眼见的对象与动作（`visible_action`）」登记至少 3 个候选的具体采纳/淘汰理由，严禁偷懒退化成纯大字 PPT 页；`optional_gen_media`（含 Google Flow 按需空镜）段必须填写 `beat_id`（匹配结构 `allowedRoutes`）并通过 `flow.approvalId` 预算授权、静音与 SHA-256 等 13 项真校验。
 4. **真源归真**：禁止伪造看似官网/后台的假网页与假 UI，禁止编造无出处统计数据，**严禁让 AI 生图/生视频直接绘制汉字、机构名或精确数字**。
 5. **真实内容关键帧与指纹锁**：关键帧必须由当前工程带入本期真实最长文案、真实截图与字幕直出并校验 SHA-256，禁止用概念生图或旧图冒充。
 6. **纯净画面铁律**：**严禁在画内自绘播放进度条或顶部常驻章节黑框**；章节一律同步输出 `native-chapters.json`（第 1 段从 `0` 秒开始）。
@@ -64,7 +64,7 @@ node <skill-dir>/scripts/ref-breakdown.mjs export-md --file <proj>/reference-bre
 node <skill-dir>/scripts/component-recommender.mjs build-brief --product-brief <proj>/product-brief.json --script-timeline <proj>/script-timeline.json --out <proj>/storyboard-brief.json --json
 node <skill-dir>/scripts/component-recommender.mjs recommend --brief <proj>/storyboard-brief.json --catalog <video-components>/catalog.json --shot-index <video-components>/shot-cards-index.json --emit-manifest-draft <proj>/storyboard-manifest.json --json
 node <skill-dir>/scripts/component-gate.mjs check --manifest <proj>/storyboard-manifest.json --product-brief <proj>/product-brief.json --catalog <video-components>/catalog.json --shot-index <video-components>/shot-cards-index.json --stage plan --json
-# 纯知识口播兼容模式（legacy-knowledge，默认使用内置 12 条机制目录）
+# 纯知识口播兼容模式（legacy-knowledge，默认使用内置 12 条机制目录；含 optional_gen_media 段自动推导 --flow-home / --flow-sources，也可显式指定）
 node <skill-dir>/scripts/component-gate.mjs check --mode legacy-knowledge --manifest <proj>/storyboard-manifest.json --stage plan --catalog <skill-dir>/assets/mechanisms/catalog.json --json
 node <skill-dir>/scripts/component-gate.mjs check --mode legacy-knowledge --manifest <proj>/storyboard-manifest.json --stage keyframes --catalog <skill-dir>/assets/mechanisms/catalog.json --json
 
