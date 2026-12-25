@@ -3,7 +3,7 @@
  * director-cut-studio: Phase 1 确定性只读组件推荐器（build-brief + recommend）
  *
  * - 零第三方依赖，纯 Node.js >=22.19 内置模块，零代码执行，零网络请求；
- * - 仅消费经 Canonical JSON SHA-256 白名单验真的官方组件目录（v0.6.0 / 46 条，兼容 v0.5.0 / 42 条）+ 157 张镜头卡索引；
+ * - 仅消费经 Canonical JSON SHA-256 白名单验真的官方组件目录（v0.7.0 / 51 条，兼容 v0.6.0 / 46 条与 v0.5.0 / 42 条）+ 157 张镜头卡索引；
  * - build-brief：校验 product-brief + script-timeline，执行 7 拍 / 核心 4 拍单调 DP 与确定性 item_count/密度公式；
  * - recommend：执行 H0–H4 五道硬过滤 + 五维确定性打分 + 同角色近失池 Top-3 回填，原样保留官方 license 与 attribution。
  */
@@ -382,7 +382,7 @@ function loadUnifiedOfficialPool({ catalogPath, shotIndexPath, env = process.env
       code: 'RECOMMEND_REQUIRES_FULL_CATALOG',
       // 保留历史错误码别名便于旧调用方兼容判断
       legacyCode: 'RECOMMEND_REQUIRES_FULL_42_CATALOG',
-      error: 'component-recommender recommend 必须使用官方完整组件目录（v0.6.0 / 46 条，兼容历史 v0.5.0 / 42 条），禁止传入内置 12 条知识机制目录',
+      error: 'component-recommender recommend 必须使用官方完整组件目录（v0.7.0 / 51 条，兼容历史 v0.6.0 / 46 条与 v0.5.0 / 42 条），禁止传入内置 12 条知识机制目录',
     };
   }
 
@@ -722,8 +722,8 @@ function printHelp() {
     [
       '用法：',
       '  node scripts/component-recommender.mjs build-brief --product-brief <pb.json> --script-timeline <t.json> --out <sb-brief.json> [--json]',
-      '  node scripts/component-recommender.mjs recommend --brief <sb-brief.json> [--catalog <46-catalog.json>] [--shot-index <157-index.json>] [--adoption-stats <stats.json>] [--emit-manifest-draft <draft.json>] [--json]',
-      '  说明：--catalog 默认指向官方 46 条组件目录（v0.6.0），同时向后兼容历史 42 条目录（v0.5.0）；禁止传入内置 12 条知识机制目录。',
+      '  node scripts/component-recommender.mjs recommend --brief <sb-brief.json> [--catalog <51-catalog.json>] [--shot-index <157-index.json>] [--adoption-stats <stats.json>] [--emit-manifest-draft <draft.json>] [--json]',
+      '  说明：--catalog 默认指向官方 51 条组件目录（v0.7.0），同时向后兼容历史 46 条（v0.6.0）与 42 条（v0.5.0）目录；禁止传入内置 12 条知识机制目录。',
     ].join('\n')
   );
 }

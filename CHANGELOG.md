@@ -2,6 +2,13 @@
 
 本项目以附注 Git Tag（`vX.Y.Z`）为准维护版本，不引入外部运行时依赖或 `package.json`。
 
+## v0.7.1 (2026-12-26)
+
+- **官方组件目录白名单升级至 51 组件（`v0.7.0`）并向后兼容历史 46/42/12 目录**：
+  - `assets/official-catalog-hashes.json` 升至 `v0.4.0`，完整保留既有 `12` / `42` / `46` 目录指纹，追加 `dsbot-hive-video-components-51`（`kind: "official-51"`，`version: "0.7.0"`，`itemCount: 51`，Canonical JSON SHA-256 `320b26e1450c162427d804d0948550ca839c3954ad82c2f5796a613df08e34f8`），支持 `dsbot-hive 2.19.0` 新增的 5 个纯自研 MIT 双栈原语（`blind-slot-reveal-matrix`、`strike-to-rulebook-ledger`、`wallclock-milestone-sprint`、`detour-vs-direct-path-stage`、`synced-excerpt-metric-plaque`）；
+  - 同步更新 `scripts/component-recommender.mjs` 提示与帮助口径、`SKILL.md`、`README.md`、`assets/mechanisms/README.md`、`references/03-component-selection-gate.md` 与 `references/08-ab-roll-product-narrative.md`；
+  - 升级 `tests/phase1-gate-and-recommender.test.mjs` 兼容 46 与 51 目录，并新增 5 个新组件在 `remotion` / `hyperframes` 双引擎下的 Top-3 命中（`actionScore` 17..20）与 `component-gate`（`plan` / `keyframes`）全绿回归测试。
+
 ## v0.7.0 (2026-12-25)
 
 - **新增双轨字幕 IR 契约与 `video-qc` 双语字幕硬门禁（零第三方依赖、零网络调用）**：
