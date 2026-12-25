@@ -1,0 +1,239 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://director-cut-studio.local/schemas/video-qc-report.schema.json",
+  "title": "director-cut-studio video-qc-report (v1)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "kind",
+    "generated_at",
+    "mode",
+    "scope",
+    "audio_profile",
+    "tool_versions",
+    "video",
+    "container",
+    "bindings",
+    "streams",
+    "metrics",
+    "seams",
+    "extracted_frames",
+    "subtitles",
+    "chapters",
+    "checks",
+    "verdict",
+    "technical_passed",
+    "human_approved",
+    "delivery_ready",
+    "auto_publish_allowed",
+    "unverified",
+    "errors",
+    "warnings",
+    "observations",
+    "report_digest"
+  ],
+  "properties": {
+    "schemaVersion": { "type": "integer", "const": 1 },
+    "kind": { "type": "string", "const": "director-cut-studio.video-qc-report" },
+    "generated_at": { "type": "string", "minLength": 1 },
+    "mode": { "type": "string", "enum": ["full_ffmpeg", "degraded_no_ffmpeg"] },
+    "scope": { "type": "string", "enum": ["full", "video", "audio"] },
+    "audio_profile": { "type": "string", "enum": ["studio", "project"] },
+    "tool_versions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["node", "ffprobe", "ffmpeg"],
+      "properties": {
+        "node": { "type": "string", "minLength": 1 },
+        "ffprobe": { "type": ["string", "null"] },
+        "ffmpeg": { "type": ["string", "null"] }
+      }
+    },
+    "video": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "size_bytes", "sha256"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1 },
+        "size_bytes": { "type": "integer", "minimum": 1 },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "container": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["format", "top_boxes", "faststart", "moov_offset", "mdat_offset"],
+      "properties": {
+        "format": { "type": "string", "enum": ["isobmff", "other"] },
+        "top_boxes": { "type": "array", "items": { "type": "string" } },
+        "faststart": { "type": "boolean" },
+        "moov_offset": { "type": ["integer", "null"] },
+        "mdat_offset": { "type": ["integer", "null"] }
+      }
+    },
+    "bindings": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "manifest_path",
+        "manifest_sha256",
+        "voice_track_path",
+        "voice_track_sha256",
+        "subtitles_path",
+        "subtitles_sha256",
+        "chapters_path",
+        "chapters_sha256"
+      ],
+      "properties": {
+        "manifest_path": { "type": ["string", "null"] },
+        "manifest_sha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+        "voice_track_path": { "type": ["string", "null"] },
+        "voice_track_sha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+        "subtitles_path": { "type": ["string", "null"] },
+        "subtitles_sha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+        "chapters_path": { "type": ["string", "null"] },
+        "chapters_sha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "streams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["video_count", "audio_count", "default_audio_stream_index", "video", "audio"],
+      "properties": {
+        "video_count": { "type": "integer", "minimum": 0 },
+        "audio_count": { "type": "integer", "minimum": 0 },
+        "default_audio_stream_index": { "type": ["integer", "null"] },
+        "video": { "type": ["object", "null"] },
+        "audio": { "type": ["object", "null"] }
+      }
+    },
+    "metrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["duration_s", "av_duration_drift_s", "manifest_duration_drift_s", "black_segments", "audio"],
+      "properties": {
+        "duration_s": { "type": ["number", "null"] },
+        "av_duration_drift_s": { "type": ["number", "null"] },
+        "manifest_duration_drift_s": { "type": ["number", "null"] },
+        "black_segments": { "type": "array", "items": { "type": "object" } },
+        "audio": { "type": ["object", "null"] }
+      }
+    },
+    "seams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["total_frames", "cut_count", "boundaries"],
+      "properties": {
+        "total_frames": { "type": "integer", "minimum": 0 },
+        "cut_count": { "type": "integer", "minimum": 0 },
+        "boundaries": { "type": "array", "items": { "type": "object" } }
+      }
+    },
+    "extracted_frames": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "kind", "frame", "timestamp_s", "path", "width", "height", "bytes", "sha256"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "kind": { "type": "string", "enum": ["head", "tail", "mid", "seam_before", "seam_after"] },
+          "frame": { "type": "integer", "minimum": 0 },
+          "timestamp_s": { "type": "number", "minimum": 0 },
+          "path": { "type": "string", "minLength": 1 },
+          "width": { "type": "integer", "minimum": 1 },
+          "height": { "type": "integer", "minimum": 1 },
+          "bytes": { "type": "integer", "minimum": 1 },
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+        }
+      }
+    },
+    "subtitles": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["checked", "cue_count"],
+      "properties": {
+        "checked": { "type": "boolean" },
+        "cue_count": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "chapters": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["checked", "chapter_count", "starts_at_zero"],
+      "properties": {
+        "checked": { "type": "boolean" },
+        "chapter_count": { "type": "integer", "minimum": 0 },
+        "starts_at_zero": { "type": ["boolean", "null"] }
+      }
+    },
+    "checks": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["container", "video", "audio", "av_sync", "subtitles", "chapters"],
+      "properties": {
+        "container": { "$ref": "#/$defs/checkItem" },
+        "video": { "$ref": "#/$defs/checkItem" },
+        "audio": { "$ref": "#/$defs/checkItem" },
+        "av_sync": { "$ref": "#/$defs/checkItem" },
+        "subtitles": { "$ref": "#/$defs/checkItem" },
+        "chapters": { "$ref": "#/$defs/checkItem" }
+      }
+    },
+    "verdict": { "type": "string", "enum": ["pass", "fail", "degraded"] },
+    "technical_passed": { "type": "boolean" },
+    "human_approved": { "type": "boolean", "const": false },
+    "delivery_ready": { "type": "boolean", "const": false },
+    "auto_publish_allowed": { "type": "boolean", "const": false },
+    "unverified": { "type": "array", "items": { "type": "string" } },
+    "errors": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["code", "message"],
+        "properties": {
+          "code": { "type": "string" },
+          "message": { "type": "string" }
+        }
+      }
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["code", "message"],
+        "properties": {
+          "code": { "type": "string" },
+          "message": { "type": "string" }
+        }
+      }
+    },
+    "observations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "detail"],
+        "properties": {
+          "kind": { "type": "string" },
+          "detail": { "type": "object" }
+        }
+      }
+    },
+    "report_digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+  },
+  "$defs": {
+    "checkItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["passed", "skipped"],
+      "properties": {
+        "passed": { "type": "boolean" },
+        "skipped": { "type": "boolean" }
+      }
+    }
+  }
+}

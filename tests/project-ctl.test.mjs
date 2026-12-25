@@ -16,6 +16,7 @@ import {
 } from '../scripts/project-ctl.mjs';
 import { planKeyframes } from '../scripts/keyframe-manifest.mjs';
 import { sha256File } from '../scripts/lib/fs-safe.mjs';
+import { canonicalJsonSha256FromPayload } from '../scripts/lib/video-qc/canonical.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SCRIPT = path.join(ROOT, 'scripts', 'project-ctl.mjs');
@@ -24,6 +25,101 @@ const TINY_PNG = Buffer.from(
   '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082',
   'hex'
 );
+
+function buildMinimalFaststartMp4Buffer() {
+  const ftyp = Buffer.alloc(24);
+  ftyp.writeUInt32BE(24, 0);
+  ftyp.write('ftypisom', 4, 'ascii');
+  ftyp.writeUInt32BE(512, 12);
+  ftyp.write('isommp41', 16, 'ascii');
+  const moov = Buffer.alloc(16);
+  moov.writeUInt32BE(16, 0);
+  moov.write('moov', 4, 'ascii');
+  const mdat = Buffer.alloc(16);
+  mdat.writeUInt32BE(16, 0);
+  mdat.write('mdat', 4, 'ascii');
+  return Buffer.concat([ftyp, moov, mdat]);
+}
+
+function writeValidMp4AndQcReportFixture(projDir, manifestPath, opts = {}) {
+  const videoName = opts.videoName || 'final.mp4';
+  const reportName = opts.reportName || 'video-qc-report.json';
+  const scope = opts.scope || 'full';
+  const faststart = opts.faststart !== undefined ? opts.faststart : true;
+  const videoPath = path.join(projDir, videoName);
+  fs.writeFileSync(videoPath, buildMinimalFaststartMp4Buffer());
+  const videoSha = sha256File(videoPath);
+  const videoSize = fs.statSync(videoPath).size;
+  const manifestSha = manifestPath ? sha256File(manifestPath) : null;
+  const manifestRel = manifestPath ? path.relative(projDir, manifestPath).replace(/\\/g, '/') : null;
+
+  const base = {
+    schemaVersion: 1,
+    kind: 'director-cut-studio.video-qc-report',
+    generated_at: '2026-12-25T04:00:00.000Z',
+    mode: 'full_ffmpeg',
+    scope,
+    audio_profile: 'studio',
+    tool_versions: { node: process.version, ffprobe: 'ffprobe-test', ffmpeg: 'ffmpeg-test' },
+    video: { path: videoName, size_bytes: videoSize, sha256: videoSha },
+    container: {
+      format: 'isobmff',
+      top_boxes: faststart ? ['ftyp', 'moov', 'mdat'] : ['ftyp', 'mdat', 'moov'],
+      faststart,
+      moov_offset: faststart ? 24 : 40,
+      mdat_offset: faststart ? 40 : 24,
+    },
+    bindings: {
+      manifest_path: manifestRel,
+      manifest_sha256: manifestSha,
+      voice_track_path: null,
+      voice_track_sha256: null,
+      subtitles_path: null,
+      subtitles_sha256: null,
+      chapters_path: null,
+      chapters_sha256: null,
+    },
+    streams: {
+      video_count: 1,
+      audio_count: 1,
+      default_audio_stream_index: 1,
+      video: { width: 720, height: 1280, display_aspect_ratio: '9:16', r_frame_rate: '30/1', avg_frame_rate: '30/1', duration_s: 5.0 },
+      audio: { codec_name: 'aac', sample_rate: 48000, channels: 2, duration_s: 5.0 },
+    },
+    metrics: {
+      duration_s: 5.0,
+      av_duration_drift_s: 0.0,
+      manifest_duration_drift_s: 0.0,
+      black_segments: [],
+      audio: { integrated_lufs: '-15.2', true_peak_dbtp: '-2.5', lra_lu: '2.0', silence_segments: [], total_silence_s: 0, silence_ratio: 0 },
+    },
+    seams: { total_frames: 150, cut_count: 0, boundaries: [{ frame: 0, reasons: ['head'], frames: [0, 1] }, { frame: 150, reasons: ['tail'], frames: [149] }] },
+    extracted_frames: [],
+    subtitles: { checked: false, cue_count: 0 },
+    chapters: { checked: false, chapter_count: 0, starts_at_zero: null },
+    checks: {
+      container: { passed: true, skipped: false },
+      video: { passed: true, skipped: false },
+      audio: { passed: true, skipped: false },
+      av_sync: { passed: true, skipped: false },
+      subtitles: { passed: true, skipped: true },
+      chapters: { passed: true, skipped: true },
+    },
+    verdict: 'pass',
+    technical_passed: true,
+    human_approved: false,
+    delivery_ready: false,
+    auto_publish_allowed: false,
+    unverified: ['creator_full_watch_and_listen'],
+    errors: [],
+    warnings: [],
+    observations: [],
+  };
+  const report = { ...base, report_digest: canonicalJsonSha256FromPayload(base) };
+  const reportPath = path.join(projDir, reportName);
+  fs.writeFileSync(reportPath, JSON.stringify(report, null, 2) + '\n', 'utf8');
+  return { videoPath, reportPath, report };
+}
 
 function writeValidLegacyPlanAndKf(projDir) {
   const evPlan = path.join(projDir, 'storyboard.json');
@@ -117,13 +213,12 @@ test('project-ctl: 诚实状态机完整推进链 + technical_passed/human_appro
 
   // 创建各阶段证据文件并依序推进
   const evBreakdown = path.join(projDir, 'breakdown.json');
-  const evRender = path.join(projDir, 'preview.txt');
-  const evAudio = path.join(projDir, 'audio-qa.json');
-  const evDraft = path.join(projDir, 'draft-manifest.json');
-  for (const f of [evBreakdown, evRender, evAudio, evDraft]) {
-    fs.writeFileSync(f, '{"ok":true}\n', 'utf8');
-  }
+  fs.writeFileSync(evBreakdown, '{"ok":true}\n', 'utf8');
   const { evPlan, evKf } = writeValidLegacyPlanAndKf(projDir);
+  const { reportPath: evQcReport } = writeValidMp4AndQcReportFixture(projDir, evPlan);
+  const evRender = evQcReport;
+  const evAudio = evQcReport;
+  const evDraft = evQcReport;
 
   assert.equal(advanceProjectStage({ dir: projDir, to: 'breakdown', evidence: evBreakdown }).ok, true);
 
@@ -184,6 +279,7 @@ test('project-ctl: 诚实状态机完整推进链 + technical_passed/human_appro
     to: 'draft_ready',
     humanApproved: true,
     reviewer: '创作者',
+    note: '已完整审看成片画面与音频确认无误',
   });
   assert.equal(draftApproved.ok, true);
   assert.equal(draftApproved.delivery_ready, true);
@@ -274,13 +370,14 @@ test('project-ctl: Express 显式直出授权可推进技术门禁，绝不伪�
 
   const scriptDoc = path.join(projDir, 'locked-script.md');
   const evBreakdown = path.join(projDir, 'breakdown.json');
-  const evRender = path.join(projDir, 'render.json');
-  const evAudio = path.join(projDir, 'audio-qa.json');
-  const evDraft = path.join(projDir, 'draft-manifest.json');
-  for (const f of [scriptDoc, evBreakdown, evRender, evAudio, evDraft]) {
+  for (const f of [scriptDoc, evBreakdown]) {
     fs.writeFileSync(f, '{"ok":true}\n', 'utf8');
   }
   const { evPlan, evKf } = writeValidLegacyPlanAndKf(projDir);
+  const { reportPath: evQcReport } = writeValidMp4AndQcReportFixture(projDir, evPlan);
+  const evRender = evQcReport;
+  const evAudio = evQcReport;
+  const evDraft = evQcReport;
 
   assert.equal(advanceProjectStage({ dir: projDir, to: 'breakdown', evidence: evBreakdown }).ok, true);
   lockProjectStyle({ dir: projDir, structureId: 'conflict-ledger-60s', skinId: 'alert-ledger' });
@@ -505,14 +602,13 @@ test('project-ctl: Flagship 精品档一律拦截直出授权（含 CLI 子命�
   // 5) Express 通过 advance --express-direct 内联授权推进 render（且缺 evidence 失败时零落盘污染）
   const expInlineDir = path.join(tmp, 'exp-inline-01');
   initProject({ dir: expInlineDir, title: 'Express 内联直出校验', tier: 'express' });
-  for (const name of ['breakdown.json', 'render.json']) {
-    fs.writeFileSync(path.join(expInlineDir, name), '{"ok":true}\n', 'utf8');
-  }
-  writeValidLegacyPlanAndKf(expInlineDir);
+  fs.writeFileSync(path.join(expInlineDir, 'breakdown.json'), '{"ok":true}\n', 'utf8');
+  const { evPlan: expInlinePlan, evKf: expInlineKf } = writeValidLegacyPlanAndKf(expInlineDir);
+  const { reportPath: expInlineQc } = writeValidMp4AndQcReportFixture(expInlineDir, expInlinePlan);
   advanceProjectStage({ dir: expInlineDir, to: 'breakdown', evidence: path.join(expInlineDir, 'breakdown.json') });
   lockProjectStyle({ dir: expInlineDir, structureId: 'conflict-ledger-60s', skinId: 'warm-editorial' });
-  assert.equal(advanceProjectStage({ dir: expInlineDir, to: 'plan', evidence: path.join(expInlineDir, 'storyboard.json') }).ok, true);
-  assert.equal(advanceProjectStage({ dir: expInlineDir, to: 'keyframes', evidence: path.join(expInlineDir, 'kf.json') }).ok, true);
+  assert.equal(advanceProjectStage({ dir: expInlineDir, to: 'plan', evidence: expInlinePlan }).ok, true);
+  assert.equal(advanceProjectStage({ dir: expInlineDir, to: 'keyframes', evidence: expInlineKf }).ok, true);
 
   const inlineMissingEv = advanceProjectStage({
     dir: expInlineDir,
@@ -528,7 +624,7 @@ test('project-ctl: Flagship 精品档一律拦截直出授权（含 CLI 子命�
   const inlineOk = advanceProjectStage({
     dir: expInlineDir,
     to: 'render',
-    evidence: path.join(expInlineDir, 'render.json'),
+    evidence: expInlineQc,
     expressDirect: true,
     scriptLocked: true,
     directNote: '文稿已锁，用户明确要求直接出片',

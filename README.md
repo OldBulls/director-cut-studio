@@ -46,24 +46,28 @@ director-cut-studio/
 ├── references/               # 01–10 状态门禁、拆解、选型、音频、外部工具、模板、审美、A/B-Roll 与深看飞轮指南
 ├── assets/                   # 叙事结构(5) / 皮肤 Tokens(4) / 自编机制卡(12) / 权重与官方哈希白名单 / 原语(2)
 ├── templates/                # 通用中性产品简报模板（product-brief.generic.json）
-├── schemas/                  # 3 份结构化模板 + 3 份 Phase 1 校验 Schema
+├── schemas/                  # 3 份结构化模板 + 5 份校验 Schema
 │   ├── project-state.template.json
 │   ├── breakdown.template.json
 │   ├── storyboard-manifest.template.json
 │   ├── product-brief.schema.json
 │   ├── storyboard-brief.schema.json
-│   └── craft-anatomy.schema.json
-├── scripts/                  # 零依赖 Node.js ESM 门禁、推荐与离线深看脚本
+│   ├── craft-anatomy.schema.json
+│   ├── video-qc-report.schema.json
+│   └── draft-manifest.schema.json
+├── scripts/                  # 零依赖 Node.js ESM 门禁、推荐、成片质检与离线深看脚本
 │   ├── lib/fs-safe.mjs       # 跨平台安全路径、realpath、junction 检测、魔数头、SHA-256
 │   ├── lib/official-assets.mjs # 跨技能资产定位、Canonical JSON SHA-256 与 10 键校验器
 │   ├── lib/jsonl-ledger.mjs  # 原子硬链锁 + event_id + crc32 JSONL 账本
+│   ├── lib/video-qc/         # 成片质检核心纯函数库（canonical / reason-guard / timeline-audio-rules / ffprobe-runner）
 │   ├── env-probe.mjs         # 只读多媒体、音频与飞轮 L0/L1 环境探测
-│   ├── project-ctl.mjs       # 项目初始化、风格锁、Express 直出授权、直调门禁状态机与边界扫描
+│   ├── project-ctl.mjs       # 项目初始化、风格锁、Express 直出授权、直调门禁状态机（含 video-qc 与 11 项签字锁）与边界扫描
 │   ├── ref-breakdown.mjs     # 参考视频拆解（含 14 维 craft_anatomy）、合规校验与 Markdown 导出
 │   ├── flywheel-digest.mjs   # 零内置 HTTP 调用的三源离线深看拆片（配额与地址双层守卫）
 │   ├── component-recommender.mjs # 产品简报转分镜需求单（build-brief）与官方 46+157 只读推荐（recommend）
 │   ├── component-gate.mjs    # 强校验门禁（哈希白名单、产品 A/B-Roll 证据、许可等值与 Apache 署名、optional_gen_media 13 项 Flow 真校验与 beat 路由核验）
-│   └── keyframe-manifest.mjs # 关键帧/接缝清单、SHA-256 校验与可选 FFmpeg 网格图
+│   ├── keyframe-manifest.mjs # 关键帧/接缝清单、SHA-256 校验与可选 FFmpeg 网格图
+│   └── video-qc.mjs          # 轻量纯 Node.js 成片音画硬质检（inspect / verify / validate-reason / check-rules）
 └── tests/                    # Node 原生 node:test 跨平台单元测试与合规自检
 ```
 
@@ -74,7 +78,7 @@ director-cut-studio/
 | `0` | 通过 / 执行完成 |
 | `1` | 门禁校验未通过（查看输出 JSON 的 `errors` 与修复建议） |
 | `2` | 参数错误、JSON 格式非法或路径不合规（零写盘） |
-| `3` | 缺失可选外部工具（仅 `keyframe-manifest.mjs sheet` 缺 `ffmpeg` 时返回） |
+| `3` | 缺失可选外部工具（`keyframe-manifest.mjs sheet` 缺 `ffmpeg`，或 `video-qc.mjs inspect` 缺 `ffprobe`/`ffmpeg` 时返回） |
 
 ## 常用命令示例
 
@@ -110,6 +114,12 @@ node scripts/flywheel-digest.mjs --source-adapter direct-input --file ./sample-1
 node scripts/keyframe-manifest.mjs plan --manifest ./my-video/storyboard-manifest.json --out ./my-video/keyframes-manifest.json --include-seams --json
 node scripts/keyframe-manifest.mjs verify --kf ./my-video/keyframes-manifest.json --json
 node scripts/keyframe-manifest.mjs sheet --video ./my-video/preview.mp4 --kf ./my-video/keyframes-manifest.json --out ./my-video/contact-sheet.png --json
+
+# 6. 成片音画硬质检（render/audio_qa/draft_ready 强门禁、离线验真、人工理由防敷衍与纯离线规则判定）
+node scripts/video-qc.mjs inspect --video ./my-video/final.mp4 --manifest ./my-video/storyboard-manifest.json --chapters ./my-video/native-chapters.json --require-faststart --extract-frames-dir ./my-video/qc-frames --out ./my-video/video-qc-report.json --json
+node scripts/video-qc.mjs verify --report ./my-video/video-qc-report.json --video ./my-video/final.mp4 --manifest ./my-video/storyboard-manifest.json --require-faststart --json
+node scripts/video-qc.mjs validate-reason --reviewer "创作者" --reason "已核对全片画面、单行字幕与人声听感无误" --json
+node scripts/video-qc.mjs check-rules --input ./my-video/qc-rules-input.json --json
 ```
 
 ## 运行全量测试

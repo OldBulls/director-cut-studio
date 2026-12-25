@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://director-cut-studio.local/schemas/draft-manifest.schema.json",
+  "title": "director-cut-studio draft-manifest (v1)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "kind",
+    "project_id",
+    "qc_report_path",
+    "qc_report_sha256",
+    "qc_report_digest",
+    "video_path",
+    "video_sha256",
+    "chapters_path",
+    "chapters_sha256",
+    "cover_path",
+    "cover_sha256"
+  ],
+  "properties": {
+    "schemaVersion": { "type": "integer", "const": 1 },
+    "kind": { "type": "string", "const": "director-cut-studio.draft-manifest" },
+    "project_id": { "type": "string", "minLength": 1 },
+    "qc_report_path": { "type": "string", "minLength": 1 },
+    "qc_report_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "qc_report_digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "video_path": { "type": "string", "minLength": 1 },
+    "video_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "chapters_path": { "type": ["string", "null"] },
+    "chapters_sha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+    "cover_path": { "type": ["string", "null"] },
+    "cover_sha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" }
+  }
+}

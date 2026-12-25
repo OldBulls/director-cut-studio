@@ -2,6 +2,20 @@
 
 本项目以附注 Git Tag（`vX.Y.Z`）为准维护版本，不引入外部运行时依赖或 `package.json`。
 
+## v0.6.0 (2026-12-25)
+
+- **新增轻量纯 Node.js `video-qc` 成片音画质检模块（零第三方依赖、零网络调用、零二进制）**：
+  - 新增 `scripts/video-qc.mjs`（`inspect` / `verify` / `validate-reason` / `check-rules` 四子命令与严格 `ALLOWED_CLI_FLAGS` 白名单）及 `scripts/lib/video-qc/{canonical,reason-guard,timeline-audio-rules,ffprobe-runner}.mjs`；
+  - 支持纯 Node ISOBMFF MP4 顶层 Box 与 `faststart` 解析、句柄级防并发改写散列、跨平台（macOS/Linux/Windows `.exe` 过滤与危险路径拦截）`ffprobe`/`ffmpeg` 调用、`ebur128` Summary 段提取与 `studio`/`project` 双档十进制精确比较、`blackdetect` 含防滥用窗口豁免、`silencedetect` EOF 自动闭合、有理数帧时钟与首尾哨兵边界核验、全分辨率切点抽帧、单行字幕 5 类规则及 `native-chapters.json` 校验；
+  - 内置 Unicode 17.0 全部 4,174 个默认可忽略码位与敷衍词/机器代签黑名单，缺 `ffmpeg`/`ffprobe` 默认返回退出码 `3` 且支持 `--allow-degraded` 静态诊断（严禁推进正式阶段）。
+- **新增/更新 Schema 与 `project-ctl.mjs` 后三阶段强门禁挂接**：
+  - 新增 `schemas/video-qc-report.schema.json`（27 顶层键闭合 + `const: false` 防伪造）与 `schemas/draft-manifest.schema.json`（12 顶层键闭合）；
+  - 更新 `schemas/project-state.template.json`（保持 `schemaVersion: 1`，新增 `qc_policy_version: 2`、`generation`、`evidence_generation`、`approval_binding`）与 `schemas/storyboard-manifest.template.json`（新增 `captions[]`、`allow_black_fade`、`black_fade_windows`）；
+  - `scripts/project-ctl.mjs` 接入 `render`/`audio_qa`/`draft_ready` 真实质检门禁、`draft-manifest.json` 双入口、11 项 `approval_binding` 防篡改/防跨项拷贝核验、上游重提/换肤 `generation` 递增与精准级联清零，以及存量 `v0.5` 记录无损识别（`LEGACY_UNSIGNED_APPROVAL` 不误报篡改）。
+- **文档与测试覆盖**：
+  - 同步更新 `SKILL.md`、`README.md`、`references/01-workflow-and-state-gates.md`、`references/04-audio-and-stems.md`；
+  - 升级 `tests/project-ctl.test.mjs` 并新增 `tests/video-qc.test.mjs`，完整覆盖 `QC-A01`–`QC-A30` 与 65/65 个错误码闭集验收。
+
 ## v0.5.0 (2026-12-25)
 
 - **新增 `optional_gen_media`（Google Flow 按需空镜）13 项强校验门禁**：

@@ -29,7 +29,7 @@ description: 面向知识口播与产品宣传视频的导演编排与质量门�
 9. **焦点有序移交与阅读窗**：新聚光或新标注出现前旧高亮先退位；信息落定后留足 `≥ 0.85s` 稳定阅读窗，相邻段优先同载体几何交接。
 10. **干净配音/录音禁默认分轨**：干净本地 TTS 与安静环境录音**严禁默认跑人声分离或重度降噪**（防啃坏高频齿音产生金属伪影）；仅嘈杂干声抢救或参考片拉片拆伴奏时按需走外部旁路。
 11. **商业许可白名单与付费前置授权**：硬拦截 `PolyForm-NC`、`CC-BY-NC`、`GPL`、`not-established` 组件与禁再分发商业字体；任何会产生第三方 API 扣费的生成请求，未获用户预算授权前一律阻断。
-12. **诚实状态机与绝不代发**：严格区分 `technical_passed`（脚本技术通过）、`human_approved`（创作者人工批准）与 `delivery_ready`（最终人工确认后方可交付手动发布，Express 直出路径未获成片人工确认前仍为 `false`）；状态终点止步 `draft_ready`，**严禁自动点击任何平台公开发布**。
+12. **诚实状态机与绝不代发**：严格区分 `technical_passed`（脚本技术通过）、`human_approved`（创作者人工批准，强制附非敷衍 `--reviewer`/`--note` 与 11 项 `approval_binding` 指纹锁）与 `delivery_ready`（最终人工确认且成片/报告实时哈希无漂移后方可交付手动发布）；`render`/`audio_qa`/`draft_ready` 强制接入 `video-qc.mjs` 真成片质检报告，上游改稿或换肤自动递增 `generation` 级联失效下游；状态终点止步 `draft_ready`，**严禁自动点击任何平台公开发布**。
 
 ## 3. 与本机可选视频/音频技能的协同分工
 
@@ -39,7 +39,7 @@ description: 面向知识口播与产品宣传视频的导演编排与质量门�
 - **双底座按需渲染**：轻量 HTML/CSS/零重依赖工程优先 `hyperframes`；复杂多轨组件、3D 镜头与长视频优先 `remotion`，两者共用同一份 `storyboard-manifest.json` 与皮肤 Tokens。
 - **音效混音与听审**：`sound-effects` / `sfxmint`（克制挂载 `CC0` 物理音效、原声区 BGM 让位、真峰值 `≤ -1.0 dBTP`）→ `earshot` 等本机已装音频审听技能（逐句四项监听与无偏发音终检）。
 
-## 4. 核心阶段工作流与五大脚本命令
+## 4. 核心阶段工作流与六大脚本命令
 
 所有脚本仅用 Node.js `>=22.19` 内置模块，统一退出码：`0=通过`，`1=门禁拦截`，`2=参数/格式非法`，`3=缺可选外部工具（如 ffmpeg）`。状态链固定为：`brief → breakdown → plan → keyframes → render → audio_qa → draft_ready`。
 
@@ -73,6 +73,11 @@ node <skill-dir>/scripts/flywheel-digest.mjs --source-adapter direct-input --fil
 node <skill-dir>/scripts/keyframe-manifest.mjs plan --manifest <proj>/storyboard-manifest.json --out <proj>/keyframes-manifest.json --include-seams --json
 node <skill-dir>/scripts/keyframe-manifest.mjs verify --kf <proj>/keyframes-manifest.json --json
 node <skill-dir>/scripts/keyframe-manifest.mjs sheet --video <proj>/preview.mp4 --kf <proj>/keyframes-manifest.json --out <proj>/contact-sheet.png --json
+
+# 6. 成片音画硬质检（render/audio_qa/draft_ready 强门禁、离线验真与人工理由防敷衍）
+node <skill-dir>/scripts/video-qc.mjs inspect --video <proj>/final.mp4 --manifest <proj>/storyboard-manifest.json --chapters <proj>/native-chapters.json --require-faststart --extract-frames-dir <proj>/qc-frames --out <proj>/video-qc-report.json --json
+node <skill-dir>/scripts/video-qc.mjs verify --report <proj>/video-qc-report.json --video <proj>/final.mp4 --manifest <proj>/storyboard-manifest.json --require-faststart --json
+node <skill-dir>/scripts/video-qc.mjs validate-reason --reviewer "创作者" --reason "已核对全片画面、字幕与人声听感无误" --json
 ```
 
 ## 5. 四层动态模板选型与官方资产白名单边界

@@ -28,9 +28,11 @@ import {
   EXIT_BAD_INPUT,
   EXIT_GATE_FAIL,
   EXIT_OK,
+  SHA256_RE,
   buildBoundaryDetectors,
   emitResult,
   findSymlinkOrJunctionInside,
+  inspectMagicImage,
   isInsideDir,
   parseCliArgs,
   readJsonFile,
@@ -42,9 +44,46 @@ import {
 import { BUILTIN_CATALOG_PATH, resolveOfficialVideoAssetPaths } from './lib/official-assets.mjs';
 import { hasProductManifestFeatures, runComponentGate } from './component-gate.mjs';
 import { verifyKeyframes } from './keyframe-manifest.mjs';
+import {
+  REPORT_KIND,
+  validateHumanApprovalInput,
+  verifyQcReport,
+} from './video-qc.mjs';
+import {
+  canonicalJsonSha256FromPayload,
+  parseJsonFileStrict,
+} from './lib/video-qc/canonical.mjs';
 
 export const PROJECT_RECORD_FILE = 'director-project.json';
 export const PROJECT_LOCK_FILE = '.director-project.lock';
+export const DRAFT_MANIFEST_KIND = 'director-cut-studio.draft-manifest';
+export const APPROVAL_BINDING_KEYS = Object.freeze([
+  'schemaVersion',
+  'projectId',
+  'generation',
+  'stage',
+  'evidence_sha256',
+  'report_digest',
+  'video_sha256',
+  'reviewer',
+  'note',
+  'approved_at',
+  'approval_digest',
+]);
+const DRAFT_MANIFEST_KEYS = Object.freeze([
+  'schemaVersion',
+  'kind',
+  'project_id',
+  'qc_report_path',
+  'qc_report_sha256',
+  'qc_report_digest',
+  'video_path',
+  'video_sha256',
+  'chapters_path',
+  'chapters_sha256',
+  'cover_path',
+  'cover_sha256',
+]);
 
 export const STAGES = Object.freeze([
   'brief',
@@ -248,33 +287,457 @@ function validateAndBuildExpressDirectAuth(
   };
 }
 
-function computeStatusSummary(record) {
+function isPlainObj(v) {
+  return Boolean(v && typeof v === 'object' && !Array.isArray(v));
+}
+
+function hasExactKeys(obj, keys) {
+  if (!isPlainObj(obj)) return false;
+  const actual = Object.keys(obj);
+  if (actual.length !== keys.length) return false;
+  for (const k of keys) {
+    if (!Object.prototype.hasOwnProperty.call(obj, k)) return false;
+  }
+  return true;
+}
+
+export function isLegacyV05Record(record) {
+  if (!isPlainObj(record)) return false;
+  if (record.qc_policy_version !== undefined || record.generation !== undefined) return false;
+  const stages = record.stages || {};
+  return Object.values(stages).every((s) => s?.approval_binding === undefined && s?.evidence_generation === undefined);
+}
+
+function upgradeLegacyFieldsInPlace(record) {
+  record.qc_policy_version = 2;
+  if (!Number.isInteger(record.generation) || record.generation < 1) {
+    record.generation = 1;
+  }
+  if (!isPlainObj(record.stages)) record.stages = {};
+  for (const st of STAGES) {
+    if (!isPlainObj(record.stages[st])) {
+      record.stages[st] = {
+        technical_passed: false,
+        human_approved: false,
+        evidence: null,
+        evidence_generation: null,
+        approval_binding: null,
+        reviewer: '',
+        note: '',
+        updated_at: null,
+      };
+    } else {
+      if (record.stages[st].evidence_generation === undefined) {
+        record.stages[st].evidence_generation = record.stages[st].technical_passed ? record.generation : null;
+      }
+      if (record.stages[st].approval_binding === undefined) {
+        record.stages[st].approval_binding = null;
+      }
+    }
+  }
+}
+
+function buildApprovalBinding({
+  projectId,
+  generation,
+  stage,
+  evidenceSha256,
+  reportDigest = null,
+  videoSha256 = null,
+  reviewer,
+  note,
+  approvedAt,
+}) {
+  const binding = {
+    schemaVersion: 1,
+    projectId,
+    generation,
+    stage,
+    evidence_sha256: evidenceSha256,
+    report_digest: reportDigest,
+    video_sha256: videoSha256,
+    reviewer,
+    note,
+    approved_at: approvedAt,
+    approval_digest: '',
+  };
+  binding.approval_digest = canonicalJsonSha256FromPayload(binding, ['approval_digest']);
+  return binding;
+}
+
+function resetStageMeta() {
+  return {
+    technical_passed: false,
+    human_approved: false,
+    evidence: null,
+    evidence_generation: null,
+    approval_binding: null,
+    reviewer: '',
+    note: '',
+    updated_at: null,
+  };
+}
+
+function resolveProjectSafeRelPath(relPath, projDir, { platform = process.platform, fsMod = fs } = {}) {
+  if (typeof relPath !== 'string' || !relPath.trim()) {
+    return { ok: false, code: 'QC_UNSAFE_SYMLINK_OR_FILE', error: '路径不能为空' };
+  }
+  if (path.isAbsolute(relPath) || relPath.startsWith('/') || relPath.includes('\\') || /^[A-Za-z]:/.test(relPath)) {
+    return { ok: false, code: 'QC_UNSAFE_SYMLINK_OR_FILE', error: `draft-manifest 仅允许项目内正斜杠相对路径：${relPath}` };
+  }
+  const segs = relPath.split('/');
+  if (segs.some((s) => s === '..' || s === '' || s === '.')) {
+    return { ok: false, code: 'QC_UNSAFE_SYMLINK_OR_FILE', error: `draft-manifest 相对路径包含越界或非法段：${relPath}` };
+  }
+  const abs = path.resolve(projDir, relPath);
+  const sym = findSymlinkOrJunctionInside(abs, projDir, { platform, fsMod });
+  if (!sym.ok || !isInsideDir(abs, projDir, { platform, fsMod })) {
+    return { ok: false, code: 'QC_UNSAFE_SYMLINK_OR_FILE', error: `路径经过项目内符号链接/Junction 或越界：${relPath}` };
+  }
+  if (!fsMod.existsSync(abs)) {
+    return { ok: false, code: 'UPSTREAM_EVIDENCE_DRIFT', error: `引用文件不存在：${relPath}` };
+  }
+  const lst = fsMod.lstatSync(abs);
+  if (lst.isSymbolicLink() || !lst.isFile()) {
+    return { ok: false, code: 'QC_UNSAFE_SYMLINK_OR_FILE', error: `引用目标非普通文件或为符号链接：${relPath}` };
+  }
+  return { ok: true, abs };
+}
+
+function resolveStageEvidenceAbs(stageMeta, projDir) {
+  const evPath = stageMeta?.evidence?.path;
+  if (!evPath) return '';
+  return path.isAbsolute(evPath) ? path.resolve(evPath) : path.resolve(projDir, evPath);
+}
+
+function verifyStageEvidenceLive(stageName, stageMeta, projDir, { fsMod = fs, platform = process.platform } = {}) {
+  const ev = stageMeta?.evidence;
+  if (!ev || !ev.path || !SHA256_RE.test(String(ev.sha256 || ''))) {
+    return { ok: false, code: 'UPSTREAM_EVIDENCE_DRIFT', error: `前序阶段 ${stageName} 缺少有效证据摘要` };
+  }
+  const abs = resolveStageEvidenceAbs(stageMeta, projDir);
+  if (!fsMod.existsSync(abs)) {
+    return { ok: false, code: 'UPSTREAM_EVIDENCE_DRIFT', error: `前序阶段 ${stageName} 证据文件缺失：${ev.path}` };
+  }
+  const lst = fsMod.lstatSync(abs);
+  if (lst.isSymbolicLink() || !lst.isFile()) {
+    return { ok: false, code: 'QC_UNSAFE_SYMLINK_OR_FILE', error: `前序阶段 ${stageName} 证据非普通文件：${ev.path}` };
+  }
+  if (isInsideDir(abs, projDir, { platform, fsMod })) {
+    const sym = findSymlinkOrJunctionInside(abs, projDir, { platform, fsMod });
+    if (!sym.ok) {
+      return { ok: false, code: 'QC_UNSAFE_SYMLINK_OR_FILE', error: `前序阶段 ${stageName} 证据经过项目内软链：${ev.path}` };
+    }
+  }
+  const liveSha = sha256File(abs, fsMod);
+  if (liveSha !== ev.sha256) {
+    return { ok: false, code: 'UPSTREAM_EVIDENCE_DRIFT', error: `前序阶段 ${stageName} 证据文件实时 SHA-256 已漂移` };
+  }
+  return { ok: true, abs, sha256: liveSha };
+}
+
+function verifyDraftEvidenceAndQc({ evidenceAbs, projDir, record, requireFaststart = true, fsMod = fs, platform = process.platform }) {
+  let doc;
+  try {
+    doc = parseJsonFileStrict(evidenceAbs, fsMod, path.basename(evidenceAbs));
+  } catch (err) {
+    return {
+      ok: false,
+      exitCode: EXIT_GATE_FAIL,
+      code: err?.code === 'DUPLICATE_JSON_KEY' || err?.code === 'UNPAIRED_SURROGATE' ? err.code : 'QC_REPORT_REQUIRED',
+      error: `无法解析质检/草稿证据 JSON：${err.message}`,
+    };
+  }
+
+  const planAbs = resolveStageEvidenceAbs(record.stages?.plan, projDir);
+
+  if (isPlainObj(doc) && doc.kind === DRAFT_MANIFEST_KIND) {
+    if (!hasExactKeys(doc, DRAFT_MANIFEST_KEYS) || doc.schemaVersion !== 1) {
+      return { ok: false, exitCode: EXIT_GATE_FAIL, code: 'QC_REPORT_REQUIRED', error: 'draft-manifest.json 缺失必填键或包含未知字段' };
+    }
+    if (doc.project_id !== record.projectId) {
+      return { ok: false, exitCode: EXIT_GATE_FAIL, code: 'UPSTREAM_EVIDENCE_DRIFT', error: `draft-manifest project_id (${doc.project_id}) 与项目 ${record.projectId} 不符` };
+    }
+    const rPath = resolveProjectSafeRelPath(doc.qc_report_path, projDir, { platform, fsMod });
+    if (!rPath.ok) return { ok: false, exitCode: EXIT_GATE_FAIL, code: rPath.code, error: rPath.error };
+    const vPath = resolveProjectSafeRelPath(doc.video_path, projDir, { platform, fsMod });
+    if (!vPath.ok) return { ok: false, exitCode: EXIT_GATE_FAIL, code: vPath.code, error: vPath.error };
+
+    const liveReportFileSha = sha256File(rPath.abs, fsMod);
+    if (liveReportFileSha !== doc.qc_report_sha256) {
+      return { ok: false, exitCode: EXIT_GATE_FAIL, code: 'UPSTREAM_EVIDENCE_DRIFT', error: 'draft-manifest.qc_report_sha256 与磁盘报告文件不符' };
+    }
+    const audioQaSha = record.stages?.audio_qa?.evidence?.sha256;
+    if (!audioQaSha || liveReportFileSha !== audioQaSha) {
+      return { ok: false, exitCode: EXIT_GATE_FAIL, code: 'UPSTREAM_EVIDENCE_DRIFT', error: 'draft-manifest 引用的质检报告与 audio_qa 阶段通过的报告不一致' };
+    }
+
+    let chapAbs = '';
+    if (doc.chapters_path !== null) {
+      const cPath = resolveProjectSafeRelPath(doc.chapters_path, projDir, { platform, fsMod });
+      if (!cPath.ok) return { ok: false, exitCode: EXIT_GATE_FAIL, code: cPath.code, error: cPath.error };
+      if (!SHA256_RE.test(String(doc.chapters_sha256 || '')) || sha256File(cPath.abs, fsMod) !== doc.chapters_sha256) {
+        return { ok: false, exitCode: EXIT_GATE_FAIL, code: 'UPSTREAM_EVIDENCE_DRIFT', error: 'draft-manifest.chapters_sha256 与磁盘原生章节文件不符' };
+      }
+      chapAbs = cPath.abs;
+    }
+
+    if (doc.cover_path !== null) {
+      const covPath = resolveProjectSafeRelPath(doc.cover_path, projDir, { platform, fsMod });
+      if (!covPath.ok) return { ok: false, exitCode: EXIT_GATE_FAIL, code: covPath.code, error: covPath.error };
+      const magic = inspectMagicImage(covPath.abs, fsMod);
+      if (!magic.ok || !SHA256_RE.test(String(doc.cover_sha256 || '')) || sha256File(covPath.abs, fsMod) !== doc.cover_sha256) {
+        return { ok: false, exitCode: EXIT_GATE_FAIL, code: 'UPSTREAM_EVIDENCE_DRIFT', error: 'draft-manifest 封面魔数或 SHA-256 校验失败' };
+      }
+    }
+
+    const qcRes = verifyQcReport({
+      reportPath: rPath.abs,
+      videoPath: vPath.abs,
+      manifestPath: planAbs || '',
+      chaptersPath: chapAbs,
+      projectDir: projDir,
+      requireScope: 'full',
+      requireFaststart,
+      fsMod,
+      platform,
+    });
+    if (!qcRes.ok) return qcRes;
+    if (qcRes.report.report_digest !== doc.qc_report_digest) {
+      return { ok: false, exitCode: EXIT_GATE_FAIL, code: 'QC_REPORT_DIGEST_MISMATCH', error: 'draft-manifest.qc_report_digest 与质检报告摘要不符' };
+    }
+    if (qcRes.report.video.sha256 !== doc.video_sha256) {
+      return { ok: false, exitCode: EXIT_GATE_FAIL, code: 'QC_VIDEO_HASH_DRIFT', error: 'draft-manifest.video_sha256 与质检报告视频摘要不符' };
+    }
+    if (chapAbs && (!qcRes.report.checks?.chapters?.passed || qcRes.report.bindings.chapters_sha256 !== doc.chapters_sha256)) {
+      return { ok: false, exitCode: EXIT_GATE_FAIL, code: 'UPSTREAM_EVIDENCE_DRIFT', error: '原生章节未通过质检报告绑定核验' };
+    }
+    return {
+      ok: true,
+      report: qcRes.report,
+      reportDigest: qcRes.report.report_digest,
+      videoSha256: qcRes.report.video.sha256,
+    };
+  }
+
+  if (isPlainObj(doc) && doc.kind === REPORT_KIND) {
+    const qcRes = verifyQcReport({
+      reportPath: evidenceAbs,
+      manifestPath: planAbs || '',
+      projectDir: projDir,
+      requireScope: 'full',
+      requireFaststart,
+      fsMod,
+      platform,
+    });
+    if (!qcRes.ok) return qcRes;
+    return {
+      ok: true,
+      report: qcRes.report,
+      reportDigest: qcRes.report.report_digest,
+      videoSha256: qcRes.report.video.sha256,
+    };
+  }
+
+  return {
+    ok: false,
+    exitCode: EXIT_GATE_FAIL,
+    code: 'QC_REPORT_REQUIRED',
+    error: 'draft_ready 阶段仅接受合法的 video-qc-report.json 或 draft-manifest.json',
+  };
+}
+
+/**
+ * 11 项逐键完整性验真（§6.3）。
+ */
+function verifyApprovalBinding11({ stageName, stageMeta, record, liveQcReport = null, liveVideoSha256 = null }) {
+  const fail = (message) => ({ ok: false, code: 'TAMPERED_HUMAN_APPROVAL', stage: stageName, message });
+  const b = stageMeta?.approval_binding;
+  // ① 11 键精确闭合
+  if (!hasExactKeys(b, APPROVAL_BINDING_KEYS)) {
+    return fail(`阶段 ${stageName} 的 human_approved=true 缺失或损坏了 11 键 approval_binding`);
+  }
+  // ② schemaVersion
+  if (b.schemaVersion !== 1) return fail(`阶段 ${stageName} approval_binding.schemaVersion 非法`);
+  // ③ projectId
+  if (b.projectId !== record.projectId) {
+    return fail(`阶段 ${stageName} approval_binding.projectId (${b.projectId}) 与当前项目 (${record.projectId}) 不符`);
+  }
+  // ④ stage
+  if (b.stage !== stageName) {
+    return fail(`阶段 ${stageName} approval_binding.stage (${b.stage}) 跨阶段错配`);
+  }
+  // ⑤ generation
+  const recGen = Number.isInteger(record.generation) ? record.generation : 1;
+  if (!Number.isInteger(b.generation) || b.generation < 1 || b.generation > recGen || b.generation !== stageMeta.evidence_generation) {
+    return fail(`阶段 ${stageName} approval_binding.generation (${b.generation}) 与当前证据代次 (${stageMeta.evidence_generation}) 不符`);
+  }
+  // ⑥ evidence_sha256
+  if (!SHA256_RE.test(String(b.evidence_sha256 || '')) || b.evidence_sha256 !== stageMeta.evidence?.sha256) {
+    return fail(`阶段 ${stageName} approval_binding.evidence_sha256 与阶段证据不符`);
+  }
+  // ⑦⑧ reviewer & note 与 stages[S] 一致且过 reason-guard
+  if (b.reviewer !== stageMeta.reviewer || b.note !== stageMeta.note) {
+    return fail(`阶段 ${stageName} approval_binding 的 reviewer/note 与阶段记录不一致`);
+  }
+  const rg = validateHumanApprovalInput({ reviewer: b.reviewer, reason: b.note });
+  if (!rg.ok) {
+    return fail(`阶段 ${stageName} approval_binding 的 reviewer/note 未通过 reason-guard：${rg.error}`);
+  }
+  // ⑨ approved_at
+  if (typeof b.approved_at !== 'string' || !Number.isFinite(Date.parse(b.approved_at))) {
+    return fail(`阶段 ${stageName} approval_binding.approved_at 非合法时间戳`);
+  }
+  // ⑩ report_digest & video_sha256
+  if (stageName === 'keyframes') {
+    if (b.report_digest !== null || b.video_sha256 !== null) {
+      return fail('keyframes 阶段 approval_binding 的 report_digest 与 video_sha256 必须为 null');
+    }
+  } else if (stageName === 'draft_ready') {
+    if (!SHA256_RE.test(String(b.report_digest || '')) || !SHA256_RE.test(String(b.video_sha256 || ''))) {
+      return fail('draft_ready 阶段 approval_binding 缺少 64 位 report_digest 或 video_sha256');
+    }
+    if (liveQcReport && b.report_digest !== liveQcReport.report_digest) {
+      return fail('draft_ready 阶段 approval_binding.report_digest 与实时质检报告不符');
+    }
+    if (liveVideoSha256 && b.video_sha256 !== liveVideoSha256) {
+      return fail('draft_ready 阶段 approval_binding.video_sha256 与磁盘成片实时哈希不符');
+    }
+  }
+  // ⑪ approval_digest
+  try {
+    const recomputed = canonicalJsonSha256FromPayload(b, ['approval_digest']);
+    if (recomputed !== b.approval_digest) {
+      return fail(`阶段 ${stageName} approval_binding.approval_digest 校验失败`);
+    }
+  } catch (err) {
+    return fail(`阶段 ${stageName} approval_binding 摘要计算失败：${err.message}`);
+  }
+  return { ok: true };
+}
+
+function computeStatusSummary(record, { projDir = '', fsMod = fs, platform = process.platform } = {}) {
   const currentStage = record.stage;
   const curIdx = STAGES.indexOf(currentStage);
   const currentMeta = record.stages?.[currentStage] || { technical_passed: false, human_approved: false };
-  const keyframesApproved = Boolean(record.stages?.keyframes?.human_approved);
   const expressDirectAuthorized = hasValidExpressDirectAuth(record);
   const draftTechOk = Boolean(record.stages?.draft_ready?.technical_passed);
-  const draftHumanOk = Boolean(record.stages?.draft_ready?.human_approved);
 
-  const keyframesGateSatisfied = keyframesApproved || expressDirectAuthorized;
-  const deliveryReady = currentStage === 'draft_ready' && keyframesGateSatisfied && draftTechOk && draftHumanOk;
+  const legacy = isLegacyV05Record(record);
+  let legacyUnsigned = false;
+  let integrityOk = true;
+  const integrityErrors = [];
+
+  let effectiveKeyframesApproved = Boolean(record.stages?.keyframes?.human_approved);
+  let effectiveDraftHumanOk = Boolean(record.stages?.draft_ready?.human_approved);
+  let effectiveDraftTechOk = draftTechOk;
+
+  if (legacy) {
+    for (const st of STAGES) {
+      if (record.stages?.[st]?.human_approved === true) {
+        legacyUnsigned = true;
+        integrityOk = false;
+        integrityErrors.push({
+          code: 'LEGACY_UNSIGNED_APPROVAL',
+          stage: st,
+          message: `检测到 v0.5 存量未绑定成片指纹的历史人工批准（${st}）；请运行 video-qc.mjs inspect 补充成片质检证据并执行 project-ctl.mjs advance --human-approved --reviewer <姓名> --note <理由> 重新确认以升级至 v0.6 指纹锁`,
+        });
+      }
+    }
+    if (legacyUnsigned) {
+      effectiveKeyframesApproved = false;
+      effectiveDraftHumanOk = false;
+    }
+  } else {
+    // 若已达 draft_ready 技术通过或已签字，实时核对磁盘证据与成片视频
+    let liveDraftQc = null;
+    let liveVideoSha = null;
+    if (projDir && (draftTechOk || record.stages?.draft_ready?.human_approved)) {
+      for (const upStage of ['plan', 'keyframes', 'render', 'audio_qa', 'draft_ready']) {
+        const stMeta = record.stages?.[upStage];
+        if (stMeta?.technical_passed && stMeta?.evidence) {
+          const evChk = verifyStageEvidenceLive(upStage, stMeta, projDir, { fsMod, platform });
+          if (!evChk.ok) {
+            integrityOk = false;
+            effectiveDraftTechOk = false;
+            integrityErrors.push({ code: evChk.code, stage: upStage, message: evChk.error });
+          }
+        }
+      }
+      const draftEvAbs = resolveStageEvidenceAbs(record.stages?.draft_ready, projDir);
+      if (draftEvAbs && fsMod.existsSync(draftEvAbs)) {
+        const dRes = verifyDraftEvidenceAndQc({
+          evidenceAbs: draftEvAbs,
+          projDir,
+          record,
+          requireFaststart: true,
+          fsMod,
+          platform,
+        });
+        if (!dRes.ok) {
+          integrityOk = false;
+          effectiveDraftTechOk = false;
+          integrityErrors.push({ code: dRes.code || 'QC_REPORT_DIGEST_MISMATCH', stage: 'draft_ready', message: dRes.error || dRes.errors?.[0]?.message || '质检复核失败' });
+        } else {
+          liveDraftQc = dRes.report;
+          liveVideoSha = dRes.videoSha256;
+        }
+      } else if (draftTechOk) {
+        integrityOk = false;
+        effectiveDraftTechOk = false;
+        integrityErrors.push({ code: 'UPSTREAM_EVIDENCE_DRIFT', stage: 'draft_ready', message: 'draft_ready 证据文件缺失' });
+      }
+    }
+
+    // 校验全部 human_approved === true 阶段的 11 项 approval_binding
+    for (const st of STAGES) {
+      const stMeta = record.stages?.[st];
+      if (stMeta?.human_approved === true) {
+        const bChk = verifyApprovalBinding11({
+          stageName: st,
+          stageMeta: stMeta,
+          record,
+          liveQcReport: st === 'draft_ready' ? liveDraftQc : null,
+          liveVideoSha256: st === 'draft_ready' ? liveVideoSha : null,
+        });
+        if (!bChk.ok) {
+          integrityOk = false;
+          integrityErrors.push({ code: bChk.code, stage: st, message: bChk.message });
+          if (st === 'keyframes') effectiveKeyframesApproved = false;
+          if (st === 'draft_ready') effectiveDraftHumanOk = false;
+        }
+      }
+    }
+  }
+
+  const keyframesGateSatisfied = effectiveKeyframesApproved || expressDirectAuthorized;
+  const deliveryReady =
+    integrityOk &&
+    !legacyUnsigned &&
+    currentStage === 'draft_ready' &&
+    keyframesGateSatisfied &&
+    effectiveDraftTechOk &&
+    effectiveDraftHumanOk;
   const nextStage = curIdx >= 0 && curIdx + 1 < STAGES.length ? STAGES[curIdx + 1] : null;
 
   let nextAction = '';
-  if (deliveryReady) {
+  if (legacyUnsigned) {
+    nextAction = '检测到 v0.5 存量未绑定成片指纹的历史人工批准；请运行 video-qc.mjs inspect 补充成片质检证据并执行 project-ctl.mjs advance --human-approved --reviewer <姓名> --note <理由> 重新确认以升级至 v0.6 指纹锁。';
+  } else if (!integrityOk) {
+    nextAction = `项目完整性核查未通过（${integrityErrors.map((e) => e.code).join(', ')}），delivery_ready 已强制降为 false，请重新生成质检报告并由人工重新确认。`;
+  } else if (deliveryReady) {
     nextAction = '草稿包已通过技术校验与人工确认，请由创作者本人前往目标平台手动审看并发布（本工具绝不自动发布）。';
-  } else if (currentStage === 'draft_ready' && !draftHumanOk) {
-    nextAction = expressDirectAuthorized && !keyframesApproved
-      ? 'Express 直出路径已完成全部技术校验（未经过人工审看，delivery_ready=false）；请创作者完整审看成片与音画后执行 advance --to draft_ready --human-approved 确认。'
-      : '当前仅完成技术校验，请人工完整审看成片与音画后执行 advance --to draft_ready --human-approved 确认。';
-  } else if (currentStage === 'keyframes' && !keyframesApproved) {
+  } else if (currentStage === 'draft_ready' && !effectiveDraftHumanOk) {
+    nextAction = expressDirectAuthorized && !effectiveKeyframesApproved
+      ? 'Express 直出路径已完成全部技术校验（未经过人工审看，delivery_ready=false）；请创作者完整审看成片与音画后执行 advance --to draft_ready --human-approved --reviewer <姓名> --note <理由> 确认。'
+      : '当前仅完成技术校验，请人工完整审看成片与音画后执行 advance --to draft_ready --human-approved --reviewer <姓名> --note <理由> 确认。';
+  } else if (currentStage === 'keyframes' && !effectiveKeyframesApproved) {
     if (expressDirectAuthorized) {
-      nextAction = '关键帧已技术验真，且已登记 Express 直出显式授权（keyframes.human_approved 保持 false）；准备 render 产出物后可运行 advance --to render --evidence <文件> 继续技术推进。';
+      nextAction = '关键帧已技术验真，且已登记 Express 直出显式授权（keyframes.human_approved 保持 false）；准备 render 产出物（video-qc-report.json）后可运行 advance --to render --evidence <文件> 继续技术推进。';
     } else if (record.tier === 'express') {
-      nextAction = '关键帧已技术验真：请人工逐张审图后执行 advance --to keyframes --human-approved；若文稿已锁且用户明确要求直接出片，须先运行 authorize-direct --script-locked --direct-note "<用户指令>" 显式登记授权后再推进至 render。';
+      nextAction = '关键帧已技术验真：请人工逐张审图后执行 advance --to keyframes --human-approved --reviewer <姓名> --note <理由>；若文稿已锁且用户明确要求直接出片，须先运行 authorize-direct --script-locked --direct-note "<用户指令>" 显式登记授权后再推进至 render。';
     } else {
-      nextAction = '关键帧已技术验真，Flagship 档必须人工逐张审图确认排版/可读性（advance --to keyframes --human-approved）后方可推进至 render。';
+      nextAction = '关键帧已技术验真，Flagship 档必须人工逐张审图确认排版/可读性（advance --to keyframes --human-approved --reviewer <姓名> --note <理由>）后方可推进至 render。';
     }
   } else if (nextStage) {
     nextAction = `准备下一阶段 ${nextStage} 的产出物后运行 advance --to ${nextStage}。`;
@@ -285,14 +748,19 @@ function computeStatusSummary(record) {
     title: record.title,
     tier: record.tier,
     engine: record.engine,
+    qc_policy_version: record.qc_policy_version ?? 1,
+    generation: record.generation ?? 1,
     content_kind: record.content_kind || null,
     style: record.style,
     stage: currentStage,
     technical_passed: Boolean(currentMeta.technical_passed),
-    human_approved: Boolean(currentMeta.human_approved),
-    keyframes_human_approved: keyframesApproved,
+    human_approved: currentStage === 'draft_ready' ? effectiveDraftHumanOk : (currentStage === 'keyframes' ? effectiveKeyframesApproved : Boolean(currentMeta.human_approved)),
+    keyframes_human_approved: effectiveKeyframesApproved,
     express_direct_authorized: expressDirectAuthorized,
     express_direct_auth: record.express_direct_auth || createDefaultExpressDirectAuth(),
+    legacy_unsigned: legacyUnsigned,
+    integrity_ok: integrityOk,
+    integrity_errors: integrityErrors,
     delivery_ready: deliveryReady,
     auto_publish_allowed: false,
     next_stage: nextStage,
@@ -384,6 +852,8 @@ export function initProject({
       technical_passed: st === 'brief',
       human_approved: false,
       evidence: null,
+      evidence_generation: st === 'brief' ? 1 : null,
+      approval_binding: null,
       reviewer: '',
       note: st === 'brief' ? '项目已初始化' : '',
       updated_at: st === 'brief' ? now : null,
@@ -400,6 +870,8 @@ export function initProject({
   }
   const record = {
     schemaVersion: 1,
+    qc_policy_version: 2,
+    generation: 1,
     projectId: projectId || slugifyId(title),
     title: String(title).trim(),
     tier,
@@ -427,11 +899,11 @@ export function initProject({
 
   return withProjectLock(projDir, () => {
     writeJsonAtomic(recordPath, record, fsMod);
-    return { ok: true, action: 'init', recordPath, ...computeStatusSummary(record) };
+    return { ok: true, action: 'init', recordPath, ...computeStatusSummary(record, { projDir, fsMod }) };
   }, fsMod);
 }
 
-export function getProjectStatus({ dir, fsMod = fs } = {}) {
+export function getProjectStatus({ dir, fsMod = fs, platform = process.platform } = {}) {
   if (!dir) {
     const err = new Error('缺少 --dir 项目目录');
     err.code = 'BAD_INPUT';
@@ -440,7 +912,7 @@ export function getProjectStatus({ dir, fsMod = fs } = {}) {
   const projDir = resolvePathSafe(dir, fsMod);
   const recordPath = path.join(projDir, PROJECT_RECORD_FILE);
   const record = readJsonFile(recordPath, fsMod);
-  return { ok: true, action: 'status', recordPath, ...computeStatusSummary(record) };
+  return { ok: true, action: 'status', recordPath, ...computeStatusSummary(record, { projDir, fsMod, platform }) };
 }
 
 export function lockProjectStyle({
@@ -450,6 +922,7 @@ export function lockProjectStyle({
   engine = '',
   reason = '',
   fsMod = fs,
+  platform = process.platform,
 } = {}) {
   if (!dir) {
     const err = new Error('缺少 --dir 项目目录');
@@ -472,11 +945,23 @@ export function lockProjectStyle({
 
   return withProjectLock(projDir, () => {
     const record = readJsonFile(recordPath, fsMod);
+    if (isLegacyV05Record(record)) {
+      upgradeLegacyFieldsInPlace(record);
+    }
     const now = new Date().toISOString();
+    const curIdx = STAGES.indexOf(record.stage);
+    const oldStructure = record.style?.structureId || null;
+    const oldSkin = record.style?.skinId || null;
+    const oldEngine = record.engine;
+    const changed = Boolean(
+      (structureId && structureId !== oldStructure) ||
+      (skinId && skinId !== oldSkin) ||
+      (engine && engine !== oldEngine)
+    );
     const prev = {
-      structureId: record.style?.structureId || null,
-      skinId: record.style?.skinId || null,
-      engine: record.engine,
+      structureId: oldStructure,
+      skinId: oldSkin,
+      engine: oldEngine,
       changedAt: now,
       reason: String(reason || '').trim() || '显式风格锁定/修订',
     };
@@ -494,9 +979,19 @@ export function lockProjectStyle({
     if (skinId) record.style.skinId = skinId;
     if (engine) record.engine = engine;
     record.style.lockedAt = now;
+
+    // 变更加锁风格且项目已过 plan（curIdx >= 2）：代次递增，plan..draft_ready 全部级联清零
+    if (curIdx >= 2 && changed) {
+      record.generation = (record.generation || 1) + 1;
+      for (let idx = 2; idx < STAGES.length; idx++) {
+        record.stages[STAGES[idx]] = resetStageMeta();
+      }
+      record.stage = record.stages?.breakdown?.technical_passed ? 'breakdown' : 'brief';
+    }
+
     record.updated_at = now;
     writeJsonAtomic(recordPath, record, fsMod);
-    return { ok: true, action: 'lock-style', recordPath, ...computeStatusSummary(record) };
+    return { ok: true, action: 'lock-style', recordPath, ...computeStatusSummary(record, { projDir, fsMod, platform }) };
   }, fsMod);
 }
 
@@ -519,6 +1014,9 @@ export function authorizeDirectRender({
 
   return withProjectLock(projDir, () => {
     const record = readJsonFile(recordPath, fsMod);
+    if (isLegacyV05Record(record)) {
+      upgradeLegacyFieldsInPlace(record);
+    }
     const authRes = validateAndBuildExpressDirectAuth(
       record,
       { scriptLocked, directNote, authorizedBy, scriptEvidence },
@@ -536,7 +1034,7 @@ export function authorizeDirectRender({
       exitCode: EXIT_OK,
       action: 'authorize-direct',
       recordPath,
-      ...computeStatusSummary(record),
+      ...computeStatusSummary(record, { projDir, fsMod, platform }),
     };
   }, fsMod);
 }
@@ -664,19 +1162,67 @@ export function advanceProjectStage({
 
     // 进入 render 前：常规路径与 Flagship 档必须完成关键帧人工审看；
     // Express 档仅在显式登记可审计的「文稿已锁 + 用户明确要求直接出片」授权后，允许继续推进技术校验（不伪造 keyframes.human_approved）
+    const wasLegacy = isLegacyV05Record(record);
     const effectiveDirectAuth = pendingDirectAuth
       ? record.tier === 'express'
       : hasValidExpressDirectAuth(record);
-    if (targetStage === 'render' && !record.stages?.keyframes?.human_approved && !effectiveDirectAuth) {
-      const errMsg = record.tier === 'express'
-        ? '推进至 render 前，必须先完成关键帧人工审看确认（advance --to keyframes --human-approved）；若文稿已锁且用户明确要求直接出片，请先运行 authorize-direct --script-locked --direct-note "<用户指令>" 显式登记授权'
-        : '推进至 render 前，Flagship 精品档必须先完成关键帧人工审看确认（请先运行 advance --to keyframes --human-approved）';
-      return {
-        ok: false,
-        exitCode: EXIT_GATE_FAIL,
-        code: 'KEYFRAMES_HUMAN_APPROVAL_REQUIRED',
-        error: errMsg,
-      };
+
+    if (targetStage === 'render') {
+      if (record.stages?.keyframes?.human_approved === true) {
+        if (wasLegacy && !effectiveDirectAuth) {
+          return {
+            ok: false,
+            exitCode: EXIT_GATE_FAIL,
+            code: 'LEGACY_UNSIGNED_APPROVAL',
+            error: '检测到 v0.5 存量未绑定指纹的 keyframes 历史批准；请先执行 advance --to keyframes --human-approved --reviewer <姓名> --note <理由> 补签升级至 v0.6 指纹锁',
+          };
+        }
+        if (!wasLegacy && !effectiveDirectAuth) {
+          const kfBind = verifyApprovalBinding11({ stageName: 'keyframes', stageMeta: record.stages.keyframes, record });
+          if (!kfBind.ok) {
+            return { ok: false, exitCode: EXIT_GATE_FAIL, code: kfBind.code, error: kfBind.message };
+          }
+        }
+      } else if (!effectiveDirectAuth) {
+        const errMsg = record.tier === 'express'
+          ? '推进至 render 前，必须先完成关键帧人工审看确认（advance --to keyframes --human-approved）；若文稿已锁且用户明确要求直接出片，请先运行 authorize-direct --script-locked --direct-note "<用户指令>" 显式登记授权'
+          : '推进至 render 前，Flagship 精品档必须先完成关键帧人工审看确认（请先运行 advance --to keyframes --human-approved）';
+        return {
+          ok: false,
+          exitCode: EXIT_GATE_FAIL,
+          code: 'KEYFRAMES_HUMAN_APPROVAL_REQUIRED',
+          error: errMsg,
+        };
+      }
+    }
+
+    // 若为带 --human-approved 的人工签字请求，先通过 reason-guard 严格校验审片人与审片理由（零写盘）
+    const wantHumanApprove = parseBoolFlag(humanApproved);
+    if (wantHumanApprove) {
+      const rgRes = validateHumanApprovalInput({ reviewer, reason: note });
+      if (!rgRes.ok) {
+        return {
+          ok: false,
+          exitCode: rgRes.exitCode,
+          code: rgRes.code,
+          error: rgRes.error,
+        };
+      }
+      // 推进 draft_ready 终审签字时，若非 Express 直出，亦需核验上游 keyframes 批准未被篡改
+      if (targetStage === 'draft_ready' && !effectiveDirectAuth && record.stages?.keyframes?.human_approved === true) {
+        if (wasLegacy) {
+          return {
+            ok: false,
+            exitCode: EXIT_GATE_FAIL,
+            code: 'LEGACY_UNSIGNED_APPROVAL',
+            error: '上游 keyframes 为 v0.5 未绑定指纹批准，请先补签 keyframes',
+          };
+        }
+        const kfBind = verifyApprovalBinding11({ stageName: 'keyframes', stageMeta: record.stages.keyframes, record });
+        if (!kfBind.ok) {
+          return { ok: false, exitCode: EXIT_GATE_FAIL, code: kfBind.code, error: kfBind.message };
+        }
+      }
     }
 
     let evidenceObj = record.stages?.[targetStage]?.evidence || null;
@@ -928,6 +1474,87 @@ export function advanceProjectStage({
       }
     }
 
+    // 后三阶段（render / audio_qa / draft_ready）强制接入 video-qc 报告与磁盘成片实时复核（零写盘拦截）
+    let verifiedDraftQc = null;
+    if (targetStage === 'render' || targetStage === 'audio_qa' || targetStage === 'draft_ready') {
+      const evInput = evidence || evidenceObj?.path || '';
+      const evAbs = path.isAbsolute(evInput) ? path.resolve(evInput) : path.resolve(projDir, evInput);
+      const planAbs = resolveStageEvidenceAbs(record.stages?.plan, projDir);
+
+      if (targetStage === 'render') {
+        const qcRes = verifyQcReport({
+          reportPath: evAbs,
+          manifestPath: planAbs || '',
+          projectDir: projDir,
+          requireScope: 'video',
+          fsMod,
+          platform,
+        });
+        if (!qcRes.ok) {
+          return { ok: false, exitCode: qcRes.exitCode, code: qcRes.code, errors: qcRes.errors, error: qcRes.error || qcRes.errors?.[0]?.message };
+        }
+        if (!qcRes.report.checks?.video?.passed) {
+          return { ok: false, exitCode: EXIT_GATE_FAIL, code: 'QC_REPORT_NOT_PASSED', error: 'render 阶段要求 video-qc 报告 checks.video.passed === true' };
+        }
+      } else if (targetStage === 'audio_qa') {
+        const qcRes = verifyQcReport({
+          reportPath: evAbs,
+          manifestPath: planAbs || '',
+          projectDir: projDir,
+          requireScope: 'full',
+          fsMod,
+          platform,
+        });
+        if (!qcRes.ok) {
+          return { ok: false, exitCode: qcRes.exitCode, code: qcRes.code, errors: qcRes.errors, error: qcRes.error || qcRes.errors?.[0]?.message };
+        }
+        const chks = qcRes.report.checks || {};
+        if (!chks.video?.passed || !chks.audio?.passed || !chks.av_sync?.passed) {
+          return { ok: false, exitCode: EXIT_GATE_FAIL, code: 'QC_REPORT_NOT_PASSED', error: 'audio_qa 阶段要求 video / audio / av_sync 校验全通过' };
+        }
+      } else if (targetStage === 'draft_ready') {
+        const dRes = verifyDraftEvidenceAndQc({
+          evidenceAbs: evAbs,
+          projDir,
+          record,
+          requireFaststart: true,
+          fsMod,
+          platform,
+        });
+        if (!dRes.ok) {
+          return { ok: false, exitCode: dRes.exitCode || EXIT_GATE_FAIL, code: dRes.code, errors: dRes.errors, error: dRes.error || dRes.errors?.[0]?.message };
+        }
+        verifiedDraftQc = dRes;
+
+        // 若报告绑定了 chapters 或项目根目录存在 native-chapters.json，强制核对章节通过与实时 SHA
+        const rootChapters = path.join(projDir, 'native-chapters.json');
+        if (dRes.report.bindings.chapters_path || fsMod.existsSync(rootChapters)) {
+          const cAbs = dRes.report.bindings.chapters_path
+            ? resolveStageEvidenceAbs({ evidence: { path: dRes.report.bindings.chapters_path } }, projDir)
+            : rootChapters;
+          if (!dRes.report.checks?.chapters?.passed || !dRes.report.bindings.chapters_sha256 || !fsMod.existsSync(cAbs) || sha256File(cAbs, fsMod) !== dRes.report.bindings.chapters_sha256) {
+            return {
+              ok: false,
+              exitCode: EXIT_GATE_FAIL,
+              code: 'UPSTREAM_EVIDENCE_DRIFT',
+              error: '项目存在 native-chapters.json 或报告绑定了章节，但章节未通过质检核验或文件实时 SHA-256 已漂移',
+            };
+          }
+        }
+
+        // 实时复算 plan / keyframes / audio_qa 全部前序证据无漂移
+        for (const upStage of ['plan', 'keyframes', 'audio_qa']) {
+          const upMeta = record.stages?.[upStage];
+          if (upMeta?.evidence) {
+            const upChk = verifyStageEvidenceLive(upStage, upMeta, projDir, { fsMod, platform });
+            if (!upChk.ok) {
+              return { ok: false, exitCode: EXIT_GATE_FAIL, code: upChk.code, error: upChk.error };
+            }
+          }
+        }
+      }
+    }
+
     // 推进至 draft_ready 时强制执行密钥、私有路径、内部软链与受限字体边界扫描（任何档位与授权均不可绕过）
     if (targetStage === 'draft_ready') {
       const boundaryRes = verifyProjectBoundary({ dir: projDir, fsMod, platform });
@@ -942,6 +1569,10 @@ export function advanceProjectStage({
       }
     }
 
+    if (wasLegacy) {
+      upgradeLegacyFieldsInPlace(record);
+    }
+
     if (pendingDirectAuth) {
       record.express_direct_auth = pendingDirectAuth;
     } else if (!record.express_direct_auth) {
@@ -950,15 +1581,62 @@ export function advanceProjectStage({
 
     const now = new Date().toISOString();
     const prevMeta = record.stages[targetStage] || {};
+    const isEvidenceRefresh = Boolean(evidence) && targetIdx <= curIdx && Boolean(prevMeta.technical_passed);
+
+    // 上游重提证据：代次递增 + 下游全部清零 + 禁止隐式继承旧人工批准
+    if (isEvidenceRefresh) {
+      record.generation = (record.generation || 1) + 1;
+      for (let idx = targetIdx + 1; idx < STAGES.length; idx++) {
+        record.stages[STAGES[idx]] = resetStageMeta();
+      }
+      record.stage = targetStage;
+    }
+
+    const stageEvidenceGen = isHumanOnlyRefresh
+      ? (Number.isInteger(prevMeta.evidence_generation) ? prevMeta.evidence_generation : (record.generation || 1))
+      : (record.generation || 1);
+
+    let outHumanApproved = false;
+    let outApprovalBinding = null;
+    let outReviewer = '';
+    let outNote = '';
+
+    if (wantHumanApprove) {
+      outHumanApproved = true;
+      outReviewer = String(reviewer);
+      outNote = String(note);
+      outApprovalBinding = buildApprovalBinding({
+        projectId: record.projectId,
+        generation: stageEvidenceGen,
+        stage: targetStage,
+        evidenceSha256: evidenceObj ? evidenceObj.sha256 : '',
+        reportDigest: targetStage === 'draft_ready' && verifiedDraftQc ? verifiedDraftQc.reportDigest : null,
+        videoSha256: targetStage === 'draft_ready' && verifiedDraftQc ? verifiedDraftQc.videoSha256 : null,
+        reviewer: outReviewer,
+        note: outNote,
+        approvedAt: now,
+      });
+    } else if (!isEvidenceRefresh && !evidence && prevMeta.human_approved === true && prevMeta.approval_binding) {
+      outHumanApproved = true;
+      outApprovalBinding = prevMeta.approval_binding;
+      outReviewer = prevMeta.reviewer || '';
+      outNote = prevMeta.note || '';
+    } else {
+      outReviewer = reviewer ? String(reviewer) : '';
+      outNote = note ? String(note) : '';
+    }
+
     record.stages[targetStage] = {
       technical_passed: true,
-      human_approved: Boolean(parseBoolFlag(humanApproved) || prevMeta.human_approved),
+      human_approved: outHumanApproved,
       evidence: evidenceObj,
-      reviewer: reviewer ? String(reviewer).trim() : (prevMeta.reviewer || ''),
-      note: note ? String(note).trim() : (prevMeta.note || ''),
+      evidence_generation: stageEvidenceGen,
+      approval_binding: outApprovalBinding,
+      reviewer: outReviewer,
+      note: outNote,
       updated_at: now,
     };
-    if (targetIdx > curIdx) {
+    if (!isEvidenceRefresh && targetIdx > curIdx) {
       record.stage = targetStage;
     }
     record.updated_at = now;
@@ -970,7 +1648,7 @@ export function advanceProjectStage({
       action: 'advance',
       recordPath,
       advancedTo: targetStage,
-      ...computeStatusSummary(record),
+      ...computeStatusSummary(record, { projDir, fsMod, platform }),
     };
   }, fsMod);
 }

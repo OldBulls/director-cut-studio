@@ -36,8 +36,11 @@ brief ──► breakdown ──► plan ──► keyframes ──► render �
 3. **禁止跳级与禁止自动发布**：
    - 未完成前序阶段技术校验与证据绑定时，`project-ctl.mjs advance` 返回退出码 `1` 阻断推进；
    - 状态机终点固定为 `draft_ready`（`auto_publish_allowed: false`），任何脚本与 Agent 均不得代点各平台的公开发布按钮。
-4. **显式风格锁（`lock-style`）**：
-   - 进入 `plan` 前必须通过 `project-ctl.mjs lock-style` 显式锁定本期 `structureId` 与 `skinId`；中途更换风格必须留存变更记录并重跑受影响关键帧，禁止静默套用新皮肤覆盖既有工程。
+4. **显式风格锁（`lock-style`）与上游变更 `generation` 级联失效**：
+   - 进入 `plan` 前必须通过 `project-ctl.mjs lock-style` 显式锁定本期 `structureId` 与 `skinId`；若在进入 `plan` 之后修改风格，或对既有已完成阶段重提 `--evidence`，状态机自动递增 `generation` 并级联清零全部下游阶段的 `technical_passed` / `human_approved` / `approval_binding`（保留未变动上游批准），彻底杜绝改稿换肤后沿用旧签字。
+5. **11 项人工审批指纹锁（`approval_binding`）与存量 `v0.5` 兼容**：
+   - `keyframes` 与 `draft_ready` 人工确认须提供非机器 `--reviewer` 与实质 `--note`（剥离空白、标点及 Unicode 17.0 4,174 个可忽略码位后 `>= 4` 字且非敷衍词），写入含 `projectId`/`stage`/`generation`/`evidence_sha256`/`report_digest`/`video_sha256`/`approval_digest` 的 11 键绑定块；`status` 只读实时复核成片与前序证据 SHA-256 及绑定块完整性（手改或跨项目拷贝报 `TAMPERED_HUMAN_APPROVAL` 并将 `delivery_ready` 置 `false`）；
+   - 存量 `v0.5` 未签字记录自动无损升级至 `qc_policy_version: 2`；存量 `v0.5` 已签字无绑定记录在 `status` 标为 `LEGACY_UNSIGNED_APPROVAL`（不改原盘、不误报篡改、`delivery_ready: false`），补签一次即可升入指纹锁。
 
 ### 七阶段输入、门禁与证据对照表
 
@@ -47,9 +50,11 @@ brief ──► breakdown ──► plan ──► keyframes ──► render �
 | `breakdown` | （有参考片时）拆解参考视频节奏与原创改造方案；（无参考片时）登记原创结构说明 | `ref-breakdown.mjs validate`（核验 `adapt_plan` 与零原片盗用） | `reference-breakdown.json` |
 | `plan` | 基于真实母钟时长切分段落，完成每段视觉路由与 Top-3 机制选型 | `component-gate.mjs check --stage plan`（由 `project-ctl.mjs advance` 自动直调；产品项目走 `product-ab-roll`，纯知识项目走 `--mode legacy-knowledge` + 官方 `--catalog`） | `storyboard-manifest.json` |
 | `keyframes` | 由场景代码带入本期真实最长文案与真实截图产出关键帧及接缝帧 | `project-ctl.mjs advance --to keyframes` 联动 `keyframe-manifest.mjs verify` + `component-gate.mjs check --stage keyframes` | `keyframes-manifest.json`（及可选 `contact-sheet.png`） |
-| `render` | 调用 `hyperframes` 或 `remotion` 完成分段/全片渲染与动态自检 | 解码完整性、单行字幕零孤字、20:9 安全区、无自绘进度条、无死定格慢推 | 渲染预览或主画面视频文件 |
-| `audio_qa` | 无偏中英专名发音盲转复核、音效/BGM 让位混音、响度真峰值与逐句审听 | 真峰值 `≤ -1.0 dBTP`、综合响度达标、100% 逐句四项监听零未解故障 | 音频质检报告与逐句监听表 |
-| `draft_ready` | 导出带 `faststart` 的最终 MP4 与平台原生章节文件，执行隐私边界扫描 | `project-ctl.mjs verify-boundary`（零私有绝对路径、零密钥、零受限字体打包） | 最终交付清单与 `native-chapters.json` |
+| `render` | 调用 `hyperframes` 或 `remotion` 完成分段/全片渲染与动态自检 | `video-qc.mjs inspect`（`scope` 需 `video`/`full`，过容器、分辨率、画幅、帧率、黑帧防滥用窗口豁免与切点边界） | `video-qc-report.json`（绑定现行 `storyboard-manifest.json` 哈希） |
+| `audio_qa` | 无偏中英专名发音盲转复核、音效/BGM 让位混音、响度真峰值与逐句审听 | `video-qc.mjs inspect --scope full`（真峰值、综合响度、无异常死静音、音画同步与单默认音轨）及逐句实听 | `video-qc-report.json`（`scope: "full"`） |
+| `draft_ready` | 导出带 `faststart` 的最终 MP4 与平台原生章节文件，执行隐私边界扫描 | `video-qc.mjs verify --require-faststart`、前序证据与章节/封面哈希零漂移复核、`project-ctl.mjs verify-boundary` | `video-qc-report.json` 或闭合 12 键 `draft-manifest.json` |
+
+> 分镜可选扩展：`storyboard-manifest.json` 支持顶层 `captions[]`（上屏单行字幕轨，与 `audio_master.script_segments` 物理隔离）及段落级 `allow_black_fade`（仅首段片头 `<=0.6s`/末段片尾 `<=0.8s` 生效，中段无效）与 `black_fade_windows[]`（单窗 `<=1.0s`、全片累计 `<=min(2.0s,10%)` 且须填实质理由）。
 
 ## 3. 六类真源视觉路由与事实红线
 

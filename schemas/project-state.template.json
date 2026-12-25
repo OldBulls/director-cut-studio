@@ -1,5 +1,7 @@
 {
   "schemaVersion": 1,
+  "qc_policy_version": 2,
+  "generation": 1,
   "projectId": "demo-60s-express",
   "title": "示例：60秒知识口播快产",
   "tier": "express",
@@ -26,6 +28,8 @@
       "technical_passed": true,
       "human_approved": false,
       "evidence": null,
+      "evidence_generation": 1,
+      "approval_binding": null,
       "reviewer": "",
       "note": "项目已初始化，待补充脚本与需求确认",
       "updated_at": "2026-12-16T00:00:00.000Z"
@@ -34,6 +38,8 @@
       "technical_passed": false,
       "human_approved": false,
       "evidence": null,
+      "evidence_generation": null,
+      "approval_binding": null,
       "reviewer": "",
       "note": "",
       "updated_at": null
@@ -42,6 +48,8 @@
       "technical_passed": false,
       "human_approved": false,
       "evidence": null,
+      "evidence_generation": null,
+      "approval_binding": null,
       "reviewer": "",
       "note": "",
       "updated_at": null
@@ -50,6 +58,8 @@
       "technical_passed": false,
       "human_approved": false,
       "evidence": null,
+      "evidence_generation": null,
+      "approval_binding": null,
       "reviewer": "",
       "note": "",
       "updated_at": null
@@ -58,6 +68,8 @@
       "technical_passed": false,
       "human_approved": false,
       "evidence": null,
+      "evidence_generation": null,
+      "approval_binding": null,
       "reviewer": "",
       "note": "",
       "updated_at": null
@@ -66,6 +78,8 @@
       "technical_passed": false,
       "human_approved": false,
       "evidence": null,
+      "evidence_generation": null,
+      "approval_binding": null,
       "reviewer": "",
       "note": "",
       "updated_at": null
@@ -74,6 +88,8 @@
       "technical_passed": false,
       "human_approved": false,
       "evidence": null,
+      "evidence_generation": null,
+      "approval_binding": null,
       "reviewer": "",
       "note": "",
       "updated_at": null

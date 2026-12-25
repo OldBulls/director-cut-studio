@@ -112,7 +112,23 @@
         "path": "keyframes/SEG02.png",
         "sha256": "",
         "human_reviewed": false
-      }
+      },
+      "allow_black_fade": false,
+      "black_fade_windows": []
+    }
+  ],
+  "captions": [
+    {
+      "id": "C01",
+      "start_s": 0.0,
+      "end_s": 3.0,
+      "text": "先看真实耗时账单"
+    },
+    {
+      "id": "C02",
+      "start_s": 3.0,
+      "end_s": 6.0,
+      "text": "同样一步操作差距有五倍"
     }
   ]
 }
