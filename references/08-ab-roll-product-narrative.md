@@ -40,6 +40,8 @@
 5. **三层文字零复读**：主标题层、前景证据层与字幕层严禁复读同一句口播（触发 `THREE_LAYER_TEXT_DUPLICATION`）。
 6. **免露脸自动降级**：`host_mode` 设为 `voice_anchor_stage` 或 `product_hands_on` 时，无真人出镜亦可完整运行七拍结构与门禁。
 
+选中透视组件或透视镜头卡时，计划和关键帧门禁均须读取独立口播时间线。默认读取项目根目录（未指定项目时为分镜文件所在目录）的 `script-timeline.json`，单独运行门禁可用 `--script-timeline` 指定原件。旧项目请保留原口播时间线，无法提供时改选非透视项。缺失、母钟与原件不符、分镜交叠或绑定起止不符均报 `SEGMENT_TIMING_MISMATCH`。多段绑定合计有效口播时长，扣除空档，按其与分镜时长的较小值复算字速，并逐段核验。高密或引擎不支持时报 `PERSPECTIVE_SELECTION_INVALID`。
+
 ## 4. 只读推荐与终审闭环命令
 
 Phase 1 仅基于经 Canonical JSON SHA-256 白名单验真的官方 **55 条组件目录（v0.8.0，兼容 v0.7.0 51 条、v0.6.0 46 条与 v0.5.0 42 条）+ 157 张镜头卡索引**执行纯只读检索与静态校验（不含候选代码生成、沙盒执行或外部扩展目录）：
@@ -61,6 +63,7 @@ node scripts/component-recommender.mjs recommend \
 # 3. 跑默认 product-ab-roll 完整七步组件门禁
 node scripts/component-gate.mjs check \
   --manifest <proj>/storyboard-manifest.json \
+  --script-timeline <proj>/script-timeline.json \
   --product-brief <proj>/product-brief.json \
   --catalog <video-components>/catalog.json \
   --shot-index <video-components>/shot-cards-index.json \

@@ -8,7 +8,7 @@
  *     --catalog <official-catalog.json> \
  *     [--shot-index <official-shot-cards-index.json>] \
  *     [--mode product-ab-roll|legacy-knowledge] \
- *     [--product-brief <product-brief.json>] \
+ *     [--product-brief <product-brief.json>] [--script-timeline <script-timeline.json>] \
  *     [--project-dir <director-project-dir>] \
  *     [--stage plan|keyframes] [--json]
  */
@@ -70,6 +70,7 @@ const ALLOWED_CLI_FLAGS = new Set([
   'shot-index',
   'mode',
   'product-brief',
+  'script-timeline',
   'project-dir',
   'stage',
   'json',
@@ -476,6 +477,60 @@ export function validateOptionalGenMediaSegment({
   return errs;
 }
 
+// 对齐 build-brief 的单调时间轴。先拒绝交叠，多个绑定区间即可直接求和，空档不作口播时间。
+function orderedIntervals(rows) {
+  let lastEnd = 0;
+  return rows.every(row => {
+    if (!Number.isFinite(row?.start_s) || !Number.isFinite(row.end_s) ||
+        row.start_s < 0 || row.start_s < lastEnd || row.end_s <= row.start_s) return false;
+    lastEnd = row.end_s;
+    return true;
+  });
+}
+
+function perspectiveClock(segments, master, sourcePath, fsMod) {
+  let source;
+  try {
+    source = readJsonFile(sourcePath, fsMod)?.script_segments;
+  } catch (err) {
+    if (!err.code) throw err;
+    return { source: [], reason: '透视项需独立口播时间线，请检查项目的 script-timeline.json 或 --script-timeline' };
+  }
+  if (!Array.isArray(source) || !source.length || !orderedIntervals(source)) {
+    return { source: [], reason: '口播时间线缺失、交叠或区间非法' };
+  }
+  const seen = new Set();
+  const aligned = master.length === source.length && source.every((row, index) => {
+    const id = String(row.id ?? '').trim();
+    const copy = master[index];
+    if (!id || seen.has(id) || !String(row.text ?? '').trim()) return false;
+    seen.add(id);
+    return id === String(copy?.id ?? '').trim() && row.start_s === copy.start_s && row.end_s === copy.end_s &&
+      String(row.text).trim() === String(copy.text ?? '').trim();
+  });
+  if (!aligned) return { source, reason: '母钟与原口播时间线不符或段号重复' };
+  if (!orderedIntervals(segments)) return { source, reason: '分镜区间交叠、倒序或非法' };
+  return { source };
+}
+
+function perspectiveDensity(seg, clock, scriptById) {
+  const bindings = Array.isArray(seg.script_segment_ids) ? seg.script_segment_ids : [];
+  const ids = new Set([seg.script_segment_id, ...bindings].map(id => String(id ?? '').trim()).filter(Boolean));
+  const bound = clock.source.filter(row => ids.has(String(row.id).trim()));
+  const aligned = bound.length > 0 && ids.size === bound.length &&
+    seg.start_s === bound[0].start_s && seg.end_s === bound.at(-1).end_s;
+  // 母钟即使与原件不符，也保留较短时长与较密正文的阻断结果。
+  const embedded = [...ids].map(id => scriptById.get(id)).filter(Boolean);
+  const speech = rows => rows.reduce((sum, row) => sum + (row.end_s - row.start_s), 0);
+  const span = seg.end_s - seg.start_s;
+  const duration = Math.min(span, ...[speech(bound), speech(embedded)].filter(seconds => seconds > 0));
+  const denseSpeech = rows => resolveSegmentDensity({ text: rows.map(row => row.text).join('') }, duration).high_text_density;
+  const dense = resolveSegmentDensity(seg, duration).high_text_density ||
+    bound.some(row => resolveSegmentDensity(row, row.end_s - row.start_s).high_text_density) ||
+    denseSpeech(bound) || denseSpeech(embedded);
+  return { dense, mismatch: clock.reason || (!aligned && '分镜起止时间与绑定口播段不一致') };
+}
+
 export function runComponentGate({
   manifestPath,
   manifestObj = null,
@@ -484,6 +539,7 @@ export function runComponentGate({
   catalogPath = '',
   shotIndexPath = '',
   productBriefPath = '',
+  scriptTimelinePath = '',
   projectDir = '',
   hashesPath = OFFICIAL_HASHES_PATH,
   flowHome = '',
@@ -672,6 +728,10 @@ export function runComponentGate({
   const scriptSegments = Array.isArray(manifest.audio_master?.script_segments)
     ? manifest.audio_master.script_segments
     : [];
+  // 仅从调用参数或固定项目位置取独立时间线，不接受分镜自报的文件路径。
+  const timelineFile = scriptTimelinePath ? path.resolve(scriptTimelinePath) :
+    path.resolve(projectDir || manifestDir, 'script-timeline.json');
+  let clock;
   const scriptById = new Map();
   for (const sc of scriptSegments) {
     const id = String(sc?.id || '').trim();
@@ -1135,15 +1195,14 @@ export function runComponentGate({
           }
         }
 
-        // 手选和自动推荐遵循同一份官方透视约束。用实际分镜时长复算，兼容正文仅在母钟的旧稿。
+        // 手选和自动推荐遵循同一份官方透视约束。独立口播时间线不可由分镜自报时长替代。
         const requirements = officialItem.recommendProfile?.engineRequirements;
         if (requirements?.requires3dPerspective === true && selectedCands.includes(cand)) {
-          const bindings = Array.isArray(seg.script_segment_ids) ? seg.script_segment_ids : [];
-          const ids = new Set([seg.script_segment_id, ...bindings].map(id => String(id ?? '').trim()));
-          const scriptText = [...ids].map(id => scriptById.get(id)?.text).filter(Boolean).join('');
-          const durationS = endS - startS;
-          const dense = resolveSegmentDensity(seg, durationS).high_text_density ||
-            (scriptText && scriptText !== seg.text && resolveSegmentDensity({ text: scriptText }, durationS).high_text_density);
+          clock ??= perspectiveClock(segments, scriptSegments, timelineFile, fsMod);
+          const { dense, mismatch } = perspectiveDensity(seg, clock, scriptById);
+          if (mismatch) {
+            errors.push({ code: 'SEGMENT_TIMING_MISMATCH', segmentId: sid, message: `${sid} ${mismatch}` });
+          }
           if (!requirements.engines.includes(manifest.engine) || dense) {
             errors.push({
               code: 'PERSPECTIVE_SELECTION_INVALID',
@@ -1326,7 +1385,7 @@ function printHelp() {
       '    --catalog <official-catalog.json> \\',
       '    [--shot-index <official-shot-cards-index.json>] \\',
       '    [--mode product-ab-roll|legacy-knowledge] \\',
-      '    [--product-brief <product-brief.json>] \\',
+      '    [--product-brief <product-brief.json>] [--script-timeline <script-timeline.json>] \\',
       '    [--project-dir <director-project-dir>] \\',
       '    [--stage plan|keyframes] [--json]',
       '    [--flow-home <_flow 目录>] [--flow-sources <flow/sources.json>]',
@@ -1364,6 +1423,7 @@ if (isMain) {
       catalogPath: flags.catalog || '',
       shotIndexPath: flags['shot-index'] || '',
       productBriefPath: flags['product-brief'] || '',
+      scriptTimelinePath: flags['script-timeline'] || '',
       projectDir: flags['project-dir'] || '',
       flowHome: flags['flow-home'] || '',
       flowSources: flags['flow-sources'] || '',

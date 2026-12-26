@@ -561,6 +561,8 @@ function buildDefuddleFixturesInDir(baseDir) {
     ],
   };
 
+  // 在任何手选或修改分镜前固定原始七段口播，供两阶段独立对账。
+  writeJson(path.join(baseDir, 'script-timeline.json'), defuddleManifest.audio_master);
   return { brief, timeline8, timeline4, defuddleManifest };
 }
 
@@ -1957,20 +1959,78 @@ if (release55 || supplied55 || installed55) {
     check({high_text_density:true, bullet_items:['一']}, true);
     check({high_text_density:false, text:'甲项、乙项、丙项、丁项'}, true);
     check({high_text_density:false, text:'字'.repeat(52)}, false);
-    check({high_text_density:false, text:'字'.repeat(53), duration_s:999}, true);
+    check({high_text_density:false, text:'字'.repeat(53)}, true);
     check({high_text_density:false, item_count:4}, true);
     check({bullet_items:four}, true, old);
     check({bullet_items:four}, true, shot);
     check({bullet_items:four}, false, wall, true);
+    // 使用门禁实际读取的时间字段，连同母钟一起改也不能把高密口播摊薄。
+    function timing(edit, expected, opts = {}) {
+      const doc = structuredClone(manifest);
+      const seg = doc.segments[0];
+      selectPerspective(seg, wall);
+      Object.assign(seg, {high_text_density:false, text:'字'.repeat(53)});
+      edit(seg, doc.audio_master.script_segments, doc.segments);
+      writeJson(manifestPath, doc);
+      for (const stage of ['plan','keyframes']) {
+        const r = runComponentGate({...official, productBriefPath, manifestPath, stage, ...opts});
+        assert.equal(r.ok, expected.length === 0, JSON.stringify({stage, expected, errors:r.errors}));
+        for (const code of expected) {
+          assert.ok(r.errors.some(e => e.segmentId === seg.id && e.code === code), JSON.stringify(r.errors));
+        }
+      }
+    }
+    const mismatch = 'SEGMENT_TIMING_MISMATCH';
+    const dense = 'PERSPECTIVE_SELECTION_INVALID';
+    for (const [end_s, count] of [[15,53],[30,53],[20,100]]) {
+      timing(seg => Object.assign(seg, {end_s, text:'字'.repeat(count)}), [mismatch,dense]);
+    }
+    timing((seg, audio) => { seg.end_s = audio[0].end_s = 30; }, [mismatch]);
+    timing((seg, audio, scenes) => { scenes[1].start_s = 6; seg.text = '低密'; }, [mismatch]);
+    timing(seg => { seg.start_s = 1; seg.text = '低密'; }, [mismatch]);
+    timing((seg, audio) => { delete audio[0].end_s; }, [mismatch]);
+    timing((seg, audio) => { seg.text = '短句'; audio[0].text = '字'.repeat(53); }, [mismatch,dense]);
+    const upstream = path.join(dir,'script-timeline.json');
+    // 两个不相交的绑定片段中间留白一秒，真实口播时长只有六秒。
+    for (const n of [45,46]) {
+      timing((seg, audio) => {
+        audio[0].end_s = 3;
+        audio.splice(1,0,{id:'S01b', start_s:4, end_s:7, text:'继续讲解'});
+        writeJson(upstream, {script_segments:audio});
+        seg.script_segment_ids = ['S01','S01b'];
+        seg.text = '字'.repeat(n);
+      }, n === 45 ? [] : [dense]);
+    }
+    timing(() => {}, [mismatch], {scriptTimelinePath:path.join(dir,'missing.json')});
     manifest.audio_master.script_segments[0].text = '字'.repeat(53);
+    writeJson(upstream, manifest.audio_master);
     check({high_text_density:false, text:'短句'}, true);
+    manifest.audio_master.script_segments[0].text = '短句';
+    writeJson(upstream, manifest.audio_master);
+    timing(seg => { seg.text = '字'.repeat(52); }, []);
+    // 同步挪动后一段消除重叠，仍须对账磁盘原时间线。
+    timing((seg, audio, scenes) => {
+      seg.end_s = audio[0].end_s = 8;
+      scenes[1].start_s = audio[1].start_s = 8;
+    }, [mismatch,dense]);
+    const separate = path.join(dir,'timeline-copy.json');
+    fs.renameSync(upstream, separate);
+    timing(seg => { seg.text = '低密'; }, [mismatch]);
+    timing(seg => { seg.text = '低密'; }, [], {scriptTimelinePath:separate});
+    const cli = spawnSync(process.execPath, [GATE_SCRIPT, 'check', '--manifest',manifestPath,
+      '--product-brief',productBriefPath, '--catalog',catalogPath, '--shot-index',shotIndexPath,
+      '--script-timeline',separate, '--json'], {encoding:'utf8'});
+    assert.equal(cli.status, 0, cli.stderr || cli.stdout);
+    assert.equal(JSON.parse(cli.stdout).ok, true);
+    writeJson(upstream, {script_segments:[]});
+    timing(seg => { seg.text = '低密'; }, [mismatch]);
   });
 
   test('phase1-v072: 真实推荐草案保留复算依据，手选透视项无法用低密声明覆盖四条要点', t => {
     const dir = makeTemp(t);
     const {brief, timeline8} = buildDefuddleFixturesInDir(dir);
     const productBriefPath = path.join(dir, 'product-brief.json');
-    const scriptTimelinePath = path.join(dir, 'timeline.json');
+    const scriptTimelinePath = path.join(dir, 'script-timeline.json');
     const briefPath = path.join(dir, 'brief.json');
     const manifestPath = path.join(dir, 'draft.json');
     timeline8.script_segments[0].bullet_items = ['一','二','三','四'];
@@ -1987,16 +2047,23 @@ if (release55 || supplied55 || installed55) {
     assert.deepEqual(seg.bullet_items, timeline8.script_segments[0].bullet_items);
     assert.equal(seg.text, timeline8.script_segments[0].text);
     assert.ok(rec.recommendations[0].top3.every(c => !c.requires3dPerspective));
-    const gate = () => runComponentGate({...official, productBriefPath, manifestPath, stage:'plan'});
+    const gate = stage => runComponentGate({...official, productBriefPath, manifestPath, stage});
     const baseline = gate();
     assert.equal(baseline.ok, true, JSON.stringify(baseline.errors));
     selectPerspective(seg, verifyTrustedCatalog(catalogPath).data.components.find(x => x.id === 'hook-wall-claim-proof-opener'));
     seg.high_text_density = false;
     seg.item_count = 1;
-    writeJson(manifestPath, doc);
-    const r = gate();
-    assert.equal(r.ok, false);
-    assert.deepEqual(r.errors.map(e => [e.code,e.segmentId]), [['PERSPECTIVE_SELECTION_INVALID',seg.id]]);
+    for (const scene of doc.segments) {
+      const file = path.join(dir, scene.id + '.png');
+      fs.writeFileSync(file, TINY_PNG);
+      scene.keyframe = {path:file, sha256:sha256File(file), human_reviewed:true};
+    }
+    for (const stage of ['plan','keyframes']) {
+      writeJson(manifestPath, doc);
+      const r = gate(stage);
+      assert.equal(r.ok, false);
+      assert.deepEqual(r.errors.map(e => [e.code,e.segmentId]), [['PERSPECTIVE_SELECTION_INVALID',seg.id]]);
+    }
   });
 
   test('phase1-v072: 四项真实目录通过计划与关键帧，拒绝目录、索引、来源和署名异常', t => {
