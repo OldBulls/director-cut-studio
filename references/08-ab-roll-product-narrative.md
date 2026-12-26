@@ -42,7 +42,7 @@
 
 ## 4. 只读推荐与终审闭环命令
 
-Phase 1 仅基于经 Canonical JSON SHA-256 白名单验真的官方 **51 条组件目录（v0.7.0，兼容 v0.6.0 46 条与 v0.5.0 42 条）+ 157 张镜头卡索引**执行纯只读检索与静态校验（不含候选代码生成、沙盒执行或外部扩展目录）：
+Phase 1 仅基于经 Canonical JSON SHA-256 白名单验真的官方 **55 条组件目录（v0.8.0，兼容 v0.7.0 51 条、v0.6.0 46 条与 v0.5.0 42 条）+ 157 张镜头卡索引**执行纯只读检索与静态校验（不含候选代码生成、沙盒执行或外部扩展目录）：
 
 ```bash
 # 1. 由产品简报与词级时间轴生成分镜需求单（storyboard-brief.json）
@@ -51,7 +51,7 @@ node scripts/component-recommender.mjs build-brief \
   --script-timeline <proj>/script-timeline.json \
   --out <proj>/storyboard-brief.json --json
 
-# 2. 基于官方 51 组件（兼容 46/42）+ 157 镜头卡输出确定性 Top-3 候选与分镜草稿（原样保留 license 与 Apache 署名）
+# 2. 基于官方 55 组件（兼容 51/46/42）+ 157 镜头卡输出确定性 Top-3 候选与分镜草稿（原样保留 license 与 Apache 署名）
 node scripts/component-recommender.mjs recommend \
   --brief <proj>/storyboard-brief.json \
   --catalog <video-components>/catalog.json \

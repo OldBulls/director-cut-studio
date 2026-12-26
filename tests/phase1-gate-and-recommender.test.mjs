@@ -7,6 +7,8 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
   BUILTIN_CATALOG_PATH,
+  assertValidRecommendProfile, canonicalJsonSha256FromObject, loadOfficialHashRegistry,
+  verifyTrustedCatalog, verifyTrustedShotIndex,
   DCS_SKILL_ROOT,
   canonicalJsonSha256,
   resolveOfficialVideoAssetPaths,
@@ -1240,7 +1242,7 @@ test('phase1: component-gate 强制 --catalog、Canonical JSON 哈希白名单�
   assert.ok(thirdPartyRes.errors.some((e) => e.code === 'CATALOG_THIRD_PARTY_MEDIA_BLOCKED'));
 });
 
-test('phase1: 官方 46+157 端到端推荐、门禁、project-ctl 防伪装、新 4 组件与 Apache 署名校验（检测到官方资产时执行）', (t) => {
+test('phase1: 官方组件与 157 索引端到端推荐、门禁、project-ctl 防伪装、新 4 组件与 Apache 署名校验（检测到官方资产时执行）', (t) => {
   const vcDir = findOfficialVcDir();
   if (!vcDir) {
     t.skip('Standalone run without dsbot-hive templates/video-components; full cross-skill checks run via V-01..V-17');
@@ -1378,12 +1380,12 @@ test('phase1: 官方 46+157 端到端推荐、门禁、project-ctl 防伪装、�
   assert.equal(fs.readFileSync(path.join(malProjDir, PROJECT_RECORD_FILE), 'utf8'), beforeMalRec);
   assert.equal(JSON.parse(beforeMalRec).stage, 'breakdown');
 
-  // W448 / W2195: 兼容官方 46（v0.6.0）与 51（v0.7.0）目录，验证既有 4 个自编 MIT 组件通过门禁与 3D 高密过滤
+  // W448 / W2195: 兼容官方 46、51、55 目录，验证既有 4 个自编 MIT 组件通过门禁与 3D 高密过滤
   const catDoc = JSON.parse(fs.readFileSync(cat42, 'utf8'));
-  if (catDoc.components.length >= 46) {
-    const expectedCatalogId =
-      catDoc.components.length >= 51 ? 'dsbot-hive-video-components-51' : 'dsbot-hive-video-components-46';
-    const expectedCatalogCount = catDoc.components.length >= 51 ? 51 : 46;
+  const expectedCatalogCount = catDoc.components.length;
+  assert.ok([42, 46, 51, 55].includes(expectedCatalogCount));
+  if (expectedCatalogCount !== 42) {
+    const expectedCatalogId = `dsbot-hive-video-components-${expectedCatalogCount}`;
     assert.equal(v04.catalogId, expectedCatalogId);
     assert.equal(v04.catalogCount, expectedCatalogCount);
     const w448Manifest = JSON.parse(fs.readFileSync(path.join(tmp, 'defuddle-manifest.json'), 'utf8'));
@@ -1445,7 +1447,7 @@ test('phase1-v071: 白名单 51 目录（v0.7.0）5 个新增 MIT 双栈原语�
   // 1. 核验正式官方白名单 assets/official-catalog-hashes.json 含 dsbot-hive-video-components-51 且保留历史 12/42/46
   const hashesPathProd = path.join(ROOT, 'assets', 'official-catalog-hashes.json');
   const hashesDoc = JSON.parse(fs.readFileSync(hashesPathProd, 'utf8'));
-  assert.equal(hashesDoc.version, '0.4.0');
+  assert.equal(hashesDoc.version, '0.5.0');
   const cat51Entry = hashesDoc.trustedCatalogs.find((e) => e.id === 'dsbot-hive-video-components-51');
   assert.ok(cat51Entry, 'official-catalog-hashes.json 必须登记 dsbot-hive-video-components-51');
   assert.equal(cat51Entry.kind, 'official-51');
@@ -1791,3 +1793,167 @@ test('phase1-v071: 白名单 51 目录（v0.7.0）5 个新增 MIT 双栈原语�
     makeGateManifest(realCat51, path.join(vcDir, 'shot-cards-index.json'), hashesPathProd, 'real51', false);
   }
 });
+
+const cases55 = [
+  ['bento-map-hub-navigator', 'capability_turn', 'ab_bridge', 5, 'product_screenshot'],
+  ['persistent-stepper-workspace', 'live_proof', 'b_roll_proof', 9, 'screen_recording'],
+  ['hook-wall-claim-proof-opener', 'pain_hook', 'b_roll_proof', 6, 'product_screenshot'],
+  ['human-auto-workload-ledger', 'status_quo_cost', 'b_roll_proof', 5, 'quote_source_doc'],
+];
+
+test('phase1-v072: 55 项登记与历史五条目录、镜头索引逐项兼容', () => {
+  const {trustedCatalogs, trustedShotIndexes} = loadOfficialHashRegistry();
+  const old = trustedCatalogs.slice(0, 5);
+  assert.deepEqual(old.map(x => x.itemCount), [12, 46, 42, 46, 51]);
+  assert.equal(canonicalJsonSha256FromObject({trustedCatalogs: old, trustedShotIndexes}),
+    '8d7cdfa8cf40e0b4cb6aa53946c6c8e05387498aaed62fe0fe25af6536f16e68');
+  assert.deepEqual(trustedCatalogs.slice(5), [{
+    id: 'dsbot-hive-video-components-55', kind: 'official-55', version: '0.8.0', itemCount: 55,
+    canonicalSha256: 'd5f427b3f5d4f76f64909b6cde1d7a93c302203369e57d9d574e172906a45703',
+    allowedModes: ['product-ab-roll','legacy-knowledge'],
+  }]);
+});
+
+// 无外部资产时只跑单仓契约。发行构建显式要求新旧目录，禁止跳过真实回放。
+const release55 = process.env.DCS_REQUIRE_55 === '1';
+const vc55 = findOfficialVcDir();
+const supplied55 = process.env.DCS_CATALOG_55_PATH;
+const installed55 = vc55 && JSON.parse(fs.readFileSync(path.join(vc55, 'catalog.json'), 'utf8')).version === '0.8.0';
+if (release55 || supplied55 || installed55) {
+  const catalogPath = supplied55 || path.join(vc55, 'catalog.json');
+  const shotIndexPath = path.join(vc55, 'shot-cards-index.json');
+  const official = {catalogPath, shotIndexPath};
+  const makeTemp = t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dcs-v072-'));
+    t.after(() => fs.rmSync(dir, {recursive:true, force:true}));
+    return dir;
+  };
+
+  test('phase1-v072: 正式 55+157 验真、十键、引擎约束及换行兼容', t => {
+    if (release55) {
+      assert.ok(supplied55 && process.env.DCS_CATALOG_51_PATH && process.env.HIVE_VC);
+      assert.equal(path.resolve(vc55), path.resolve(process.env.HIVE_VC));
+      assert.equal(verifyTrustedCatalog(process.env.DCS_CATALOG_51_PATH).entry?.kind, 'official-51');
+      assert.equal(verifyTrustedCatalog(path.join(vc55, 'catalog.json')).entry?.kind, 'official-55');
+    }
+    const result = verifyTrustedCatalog(catalogPath);
+    assert.equal(result.entry?.kind, 'official-55', result.error);
+    assert.equal(verifyTrustedShotIndex(shotIndexPath).entry?.itemCount, 157);
+    const rows = result.data.components;
+    assert.equal(new Set(rows.map(x => x.id)).size, 55);
+    assert.deepEqual(rows.slice(51).map(x => x.id), cases55.map(x => x[0]));
+    assert.equal(rows.filter(x => x.license === 'MIT').length, 42);
+    assert.equal(rows.filter(x => x.license === 'Apache-2.0').length, 13);
+    for (const x of rows) assertValidRecommendProfile(x.recommendProfile, x.id);
+    for (const x of rows.slice(51)) {
+      assert.equal(x.audio, false);
+      assert.equal(x.license, 'MIT');
+      assert.equal(x.provenance.containsThirdPartyMedia, false);
+      const p = x.recommendProfile;
+      const perspective = x.id === 'hook-wall-claim-proof-opener';
+      assert.deepEqual(p.engineRequirements, {
+        engines: perspective ? ['remotion'] : ['hyperframes','remotion'],
+        requires3dPerspective: perspective,
+      });
+      assert.throws(() => assertValidRecommendProfile({...p, extra:true}), /unknown key/);
+      for (const key of Object.keys(p)) {
+        const copy = {...p};
+        delete copy[key];
+        assert.throws(() => assertValidRecommendProfile(copy), /missing required key/);
+      }
+    }
+    const crlf = path.join(makeTemp(t), 'windows.json');
+    fs.writeFileSync(crlf, JSON.stringify(result.data, null, 2).replace(/\n/g,'\r\n'));
+    const windows = verifyTrustedCatalog(crlf);
+    assert.equal(windows.ok, true);
+    assert.equal(windows.sha256, result.sha256);
+  });
+
+  for (const [id, beat, role, seconds, asset] of cases55) {
+    for (const engine of ['remotion','hyperframes']) {
+      test(`phase1-v072: ${id} / ${engine} 真实目录选型与过滤`, t => {
+        const briefPath = path.join(makeTemp(t), 'sb.json');
+        function select(overrides = {}) {
+          writeJson(briefPath, {
+            schemaVersion:1, render_engine:engine, host_mode:'voice_anchor_stage',
+            aspect_ratio:'16:9', platform:'bilibili', skin_id:'obsidian-terminal',
+            structure_id:'product-value-ab-roll',
+            segments:[{id:'S01', narrative_beat:beat, roll_role:role, duration_s:seconds,
+              item_count:2, chars_per_sec:4, high_text_density:false, pip_state:'hidden',
+              available_assets:[asset], claim_ref:'C1',
+              proof_binding:{proof_type:asset === 'screen_recording' ? 'real_capture' : 'official_spec'},
+              ...overrides}],
+          });
+          const r = recommendComponents({...official, briefPath});
+          assert.equal(r.ok, true, JSON.stringify(r));
+          return r.recommendations[0].top3.find(x => x.id === id);
+        }
+        const match = select();
+        if (id === 'hook-wall-claim-proof-opener') {
+          assert.equal(select({high_text_density:true}), undefined);
+          if (engine === 'hyperframes') return assert.equal(match, undefined);
+        }
+        assert.ok(match);
+        assert.equal(match.source, 'official-catalog-55');
+        assert.equal(match.nearMiss, false);
+        assert.equal(match.license, 'MIT');
+        for (const change of [{available_assets:[]}, {duration_s:0.25}]) {
+          const fallback = select(change);
+          if (fallback) assert.equal(fallback.nearMiss, true);
+        }
+      });
+    }
+  }
+
+  test('phase1-v072: 四项真实目录通过计划与关键帧，拒绝目录、索引、来源和署名异常', t => {
+    const dir = makeTemp(t);
+    const {brief, defuddleManifest: manifest} = buildDefuddleFixturesInDir(dir);
+    const productBriefPath = path.join(dir, 'product-brief.json');
+    const manifestPath = path.join(dir, 'storyboard-manifest.json');
+    writeJson(productBriefPath, brief);
+    const rows = verifyTrustedCatalog(catalogPath).data.components;
+    const picks = new Map([[3,0], [5,1], [0,2], [1,3]]);
+    for (const [i, seg] of manifest.segments.entries()) {
+      const file = path.join(dir, `seg-${i}.png`);
+      fs.writeFileSync(file, TINY_PNG);
+      seg.keyframe = {path:file, sha256:sha256File(file), human_reviewed:true};
+      if (!picks.has(i)) continue;
+      const index = picks.get(i);
+      const row = rows.find(x => x.id === cases55[index][0]);
+      seg.selected_mechanism_id = row.id;
+      seg.candidates[0] = {id:row.id, name:row.name, license:row.license, source:'official-catalog-55',
+        decision:'selected', reason:row.visibleActionExample};
+    }
+    function run(stage, doc = manifest, opts = {}) {
+      writeJson(manifestPath, doc);
+      return runComponentGate({...official, productBriefPath, manifestPath, stage, ...opts});
+    }
+    for (const stage of ['plan','keyframes']) {
+      const r = run(stage);
+      assert.equal(r.ok, true, JSON.stringify(r.errors));
+      assert.equal(r.catalogCount, 55);
+      assert.equal(r.catalogId, 'dsbot-hive-video-components-55');
+    }
+    function reject(r, code) {
+      assert.equal(r.ok, false);
+      assert.ok(r.errors.some(e => e.code === code), JSON.stringify(r.errors));
+    }
+    const bad = path.join(dir, 'bad.json');
+    const tampered = structuredClone(verifyTrustedCatalog(catalogPath).data);
+    tampered.components.at(-1).audio = true;
+    writeJson(bad, tampered);
+    reject(run('plan', manifest, {catalogPath:bad}), 'UNTRUSTED_CATALOG_DIGEST');
+    writeJson(bad, {items:[]});
+    reject(run('plan', manifest, {shotIndexPath:bad}), 'UNTRUSTED_SHOT_INDEX_DIGEST');
+    const dense = structuredClone(manifest);
+    dense.segments[0].high_text_density = true;
+    reject(run('plan', dense), 'PERSPECTIVE_SELECTION_INVALID');
+    reject(run('keyframes', {...manifest, engine:'hyperframes'}), 'PERSPECTIVE_SELECTION_INVALID');
+    const forged = structuredClone(manifest);
+    forged.segments[0].candidates[0].source = 'custom-authored';
+    reject(run('plan', forged), 'CUSTOM_AUTHORED_DISABLED_PHASE1');
+    const stripped = structuredClone(manifest);
+    stripped.segments[4].candidates[0].attribution = '';
+    reject(run('plan', stripped), 'APACHE_ATTRIBUTION_TAMPERED');
+  });
+}

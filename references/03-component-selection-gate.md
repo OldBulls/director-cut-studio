@@ -43,7 +43,7 @@
 完成场景代码与真实内容关键帧渲染后（严禁用生图模型画概念假图替代工程直出帧），依次执行以下两条命令完成 `keyframes` 门禁：
 
 ```bash
-# 1a. 产品口播默认模式（product-ab-roll）：必填官方 51 目录（v0.7.0，兼容 46/42）+ 157 索引 + product-brief
+# 1a. 产品口播默认模式（product-ab-roll）：必填官方 55 目录（v0.8.0，兼容 51/46/42）+ 157 索引 + product-brief
 node <skill-dir>/scripts/component-gate.mjs check \
   --manifest <project-dir>/storyboard-manifest.json \
   --product-brief <project-dir>/product-brief.json \

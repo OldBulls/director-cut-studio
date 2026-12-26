@@ -12,6 +12,10 @@
 
 ## 组件目录兼容性
 
+`v0.7.2` 支持 `dsbot-hive 2.23.0` 的 55 项目录（`v0.8.0`）和原 157 张镜头卡。新增回航地图、常驻工序条、证物墙翻牌和人机耗时账本。证物墙翻牌含透视，只用于 `remotion` 非高密文字段，其余三项支持双引擎。内置知识目录保留 12 项，底座 16 张镜像不可替代官方目录。
+
+发行验收在常规测试外，设置 `HIVE_VC` 指向待验组件目录、`DCS_CATALOG_55_PATH` 与 `DCS_CATALOG_51_PATH` 分别指向两份正式目录文件、`DCS_REQUIRE_55=1`，运行 `node --test tests/*.test.mjs`。仅检查内置白名单不能代替跨仓联调。
+
 `dsbot-hive 2.19.0` 将官方组件目录扩容至 **51 项（`v0.7.0`）**，新增 5 个纯自研 MIT 双栈参数化原语；`assets/official-catalog-hashes.json`（`v0.4.0`）新增 `dsbot-hive-video-components-51` 白名单指纹，并完整保留历史 46 项（`v0.6.0`，含 2.7.0/2.7.1 双指纹）与 42 项（`v0.5.0`）目录指纹，确保全版本向后兼容校验。
 
 ## 与现有视频技能的协作关系
@@ -65,7 +69,7 @@ director-cut-studio/
 │   ├── project-ctl.mjs       # 项目初始化、风格锁、Express 直出授权、直调门禁状态机（含 video-qc 与 11 项签字锁）与边界扫描
 │   ├── ref-breakdown.mjs     # 参考视频拆解（含 14 维 craft_anatomy）、合规校验与 Markdown 导出
 │   ├── flywheel-digest.mjs   # 零内置 HTTP 调用的三源离线深看拆片（配额与地址双层守卫）
-│   ├── component-recommender.mjs # 产品简报转分镜需求单（build-brief）与官方 51+157 只读推荐（兼容 46/42）
+│   ├── component-recommender.mjs # 产品简报转分镜需求单（build-brief）与官方 55+157 只读推荐（兼容 51/46/42）
 │   ├── component-gate.mjs    # 强校验门禁（哈希白名单、产品 A/B-Roll 证据、许可等值与 Apache 署名、optional_gen_media 13 项 Flow 真校验与 beat 路由核验）
 │   ├── keyframe-manifest.mjs # 关键帧/接缝清单、SHA-256 校验与可选 FFmpeg 网格图
 │   └── video-qc.mjs          # 轻量纯 Node.js 成片音画硬质检（inspect / verify / validate-reason / check-rules）

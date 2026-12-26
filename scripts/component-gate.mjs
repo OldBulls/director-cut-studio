@@ -1134,6 +1134,16 @@ export function runComponentGate({
           }
         }
 
+        // 手选方案也要遵守证物墙的透视限制，未选用的备选项不阻断。
+        if (cid === 'hook-wall-claim-proof-opener' && selectedCands.includes(cand) &&
+            (manifest.engine !== 'remotion' || seg.high_text_density === true)) {
+          errors.push({
+            code: 'PERSPECTIVE_SELECTION_INVALID',
+            segmentId: sid,
+            message: `${sid} 证物墙翻牌只支持 remotion 且不可用于高密文字段`,
+          });
+        }
+
         // d) 纯函数校验目录条目自身许可与第三方媒体边界
         const entryCompliance = validateCatalogEntryCompliance(officialItem, sid, { allowCommercialOnly });
         if (!entryCompliance.ok) {

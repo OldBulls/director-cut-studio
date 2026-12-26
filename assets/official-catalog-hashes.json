@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "version": "0.4.0",
+  "version": "0.5.0",
   "generatedAt": "2026-12-26",
   "trustedCatalogs": [
     {
@@ -52,6 +52,17 @@
       "version": "0.7.0",
       "itemCount": 51,
       "canonicalSha256": "320b26e1450c162427d804d0948550ca839c3954ad82c2f5796a613df08e34f8",
+      "allowedModes": [
+        "product-ab-roll",
+        "legacy-knowledge"
+      ]
+    },
+    {
+      "id": "dsbot-hive-video-components-55",
+      "kind": "official-55",
+      "version": "0.8.0",
+      "itemCount": 55,
+      "canonicalSha256": "d5f427b3f5d4f76f64909b6cde1d7a93c302203369e57d9d574e172906a45703",
       "allowedModes": [
         "product-ab-roll",
         "legacy-knowledge"

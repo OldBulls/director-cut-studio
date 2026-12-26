@@ -402,6 +402,9 @@ export function assertValidRecommendProfile(profile, label = 'profile') {
       fail(`missing required key "${k}"`);
     }
   }
+  for (const key of Object.keys(profile)) {
+    if (!requiredKeys.includes(key)) fail(`unknown key ${key}`);
+  }
   if (!VALID_COMPONENT_ROLES.includes(profile.componentRole)) {
     fail(`invalid componentRole "${profile.componentRole}"`);
   }
