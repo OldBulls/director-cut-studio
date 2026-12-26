@@ -15,6 +15,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { resolveSegmentDensity } from './component-recommender.mjs';
 import {
   EXIT_BAD_INPUT,
   EXIT_GATE_FAIL,
@@ -1134,14 +1135,22 @@ export function runComponentGate({
           }
         }
 
-        // 手选方案也要遵守证物墙的透视限制，未选用的备选项不阻断。
-        if (cid === 'hook-wall-claim-proof-opener' && selectedCands.includes(cand) &&
-            (manifest.engine !== 'remotion' || seg.high_text_density === true)) {
-          errors.push({
-            code: 'PERSPECTIVE_SELECTION_INVALID',
-            segmentId: sid,
-            message: `${sid} 证物墙翻牌只支持 remotion 且不可用于高密文字段`,
-          });
+        // 手选和自动推荐遵循同一份官方透视约束。用实际分镜时长复算，兼容正文仅在母钟的旧稿。
+        const requirements = officialItem.recommendProfile?.engineRequirements;
+        if (requirements?.requires3dPerspective === true && selectedCands.includes(cand)) {
+          const bindings = Array.isArray(seg.script_segment_ids) ? seg.script_segment_ids : [];
+          const ids = new Set([seg.script_segment_id, ...bindings].map(id => String(id ?? '').trim()));
+          const scriptText = [...ids].map(id => scriptById.get(id)?.text).filter(Boolean).join('');
+          const durationS = endS - startS;
+          const dense = resolveSegmentDensity(seg, durationS).high_text_density ||
+            (scriptText && scriptText !== seg.text && resolveSegmentDensity({ text: scriptText }, durationS).high_text_density);
+          if (!requirements.engines.includes(manifest.engine) || dense) {
+            errors.push({
+              code: 'PERSPECTIVE_SELECTION_INVALID',
+              segmentId: sid,
+              message: `${sid} 透视项 ${cid} 仅支持 ${requirements.engines.join(' / ')} 且不可用于高密文字段`,
+            });
+          }
         }
 
         // d) 纯函数校验目录条目自身许可与第三方媒体边界

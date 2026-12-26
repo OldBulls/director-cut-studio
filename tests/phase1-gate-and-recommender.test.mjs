@@ -1278,6 +1278,10 @@ test('phase1: 官方组件与 157 索引端到端推荐、门禁、project-ctl �
   assert.equal(r1.ok, true, JSON.stringify(r1));
   assert.equal(r2.ok, true);
   assert.equal(fs.readFileSync(d1, 'utf8'), fs.readFileSync(d2, 'utf8'), '重跑两次推荐草稿必须完全一致');
+  const denseDraft = JSON.parse(fs.readFileSync(d1, 'utf8')).segments[5];
+  assert.equal(denseDraft.item_count, 4);
+  assert.equal(denseDraft.high_text_density, true);
+  assert.equal(denseDraft.bullet_items.length, 4);
   const denseRec = r1.recommendations[5];
   assert.equal(denseRec.high_text_density, true);
   assert.equal(denseRec.pip_state, 'hidden');
@@ -1891,6 +1895,7 @@ if (release55 || supplied55 || installed55) {
         const match = select();
         if (id === 'hook-wall-claim-proof-opener') {
           assert.equal(select({high_text_density:true}), undefined);
+          assert.equal(select({high_text_density:false, bullet_items:['一','二','三','四']}), undefined);
           if (engine === 'hyperframes') return assert.equal(match, undefined);
         }
         assert.ok(match);
@@ -1904,6 +1909,95 @@ if (release55 || supplied55 || installed55) {
       });
     }
   }
+
+  function selectPerspective(seg, row) {
+    const id = row.canonicalId || row.id;
+    seg.selected_mechanism_id = id;
+    seg.candidates[0] = {id, name:row.name, license:row.license, decision:'selected',
+      source:row.canonicalId ? 'official-shot-index-157' : 'official-catalog-55',
+      reason:'开场用透视翻牌展示证据与对比结果'};
+  }
+
+  test('phase1-v072: 手选透视项在计划和关键帧按真实条目与字速复算，低密和未选备选放行', t => {
+    const dir = makeTemp(t);
+    const {brief, defuddleManifest: manifest} = buildDefuddleFixturesInDir(dir);
+    const productBriefPath = path.join(dir, 'product-brief.json');
+    const manifestPath = path.join(dir, 'manifest.json');
+    writeJson(productBriefPath, brief);
+    for (const seg of manifest.segments) {
+      const file = path.join(dir, seg.id + '.png');
+      fs.writeFileSync(file, TINY_PNG);
+      seg.keyframe = {path:file, sha256:sha256File(file), human_reviewed:true};
+    }
+    const rows = verifyTrustedCatalog(catalogPath).data.components;
+    const wall = rows.find(x => x.id === 'hook-wall-claim-proof-opener');
+    const old = rows.find(x => x.id === 'original-p1-card-wall-backdrop');
+    const shot = verifyTrustedShotIndex(shotIndexPath).data.items.find(x => x.recommendProfile.engineRequirements.requires3dPerspective);
+    const four = ['一','二','三','四'];
+    function check(fields, blocked, row = wall, reserve = false) {
+      const doc = structuredClone(manifest);
+      const seg = Object.assign(doc.segments[0], fields);
+      const original = seg.candidates[0];
+      selectPerspective(seg, row);
+      if (reserve) {
+        seg.candidates[1] = {...seg.candidates[0], decision:'rejected'};
+        seg.candidates[0] = original;
+        seg.selected_mechanism_id = original.id;
+      }
+      writeJson(manifestPath, doc);
+      for (const stage of ['plan','keyframes']) {
+        const r = runComponentGate({...official, productBriefPath, manifestPath, stage});
+        assert.equal(r.ok, !blocked, JSON.stringify({stage, fields, errors:r.errors}));
+        assert.deepEqual(r.errors.map(e => [e.code,e.segmentId]), blocked ? [['PERSPECTIVE_SELECTION_INVALID',seg.id]] : []);
+      }
+    }
+    check({high_text_density:false, bullet_items:['一']}, false);
+    check({high_text_density:false, item_count:1, bullet_items:four}, true);
+    check({bullet_items:four}, true);
+    check({high_text_density:true, bullet_items:['一']}, true);
+    check({high_text_density:false, text:'甲项、乙项、丙项、丁项'}, true);
+    check({high_text_density:false, text:'字'.repeat(52)}, false);
+    check({high_text_density:false, text:'字'.repeat(53), duration_s:999}, true);
+    check({high_text_density:false, item_count:4}, true);
+    check({bullet_items:four}, true, old);
+    check({bullet_items:four}, true, shot);
+    check({bullet_items:four}, false, wall, true);
+    manifest.audio_master.script_segments[0].text = '字'.repeat(53);
+    check({high_text_density:false, text:'短句'}, true);
+  });
+
+  test('phase1-v072: 真实推荐草案保留复算依据，手选透视项无法用低密声明覆盖四条要点', t => {
+    const dir = makeTemp(t);
+    const {brief, timeline8} = buildDefuddleFixturesInDir(dir);
+    const productBriefPath = path.join(dir, 'product-brief.json');
+    const scriptTimelinePath = path.join(dir, 'timeline.json');
+    const briefPath = path.join(dir, 'brief.json');
+    const manifestPath = path.join(dir, 'draft.json');
+    timeline8.script_segments[0].bullet_items = ['一','二','三','四'];
+    writeJson(productBriefPath, brief);
+    writeJson(scriptTimelinePath, timeline8);
+    const built = buildStoryboardBrief({productBriefPath, scriptTimelinePath, outPath:briefPath});
+    assert.equal(built.ok, true);
+    const rec = recommendComponents({...official, briefPath, emitManifestDraftPath:manifestPath});
+    assert.equal(rec.ok, true);
+    const doc = JSON.parse(fs.readFileSync(manifestPath,'utf8'));
+    const seg = doc.segments[0];
+    assert.equal(seg.item_count, 4);
+    assert.equal(seg.high_text_density, true);
+    assert.deepEqual(seg.bullet_items, timeline8.script_segments[0].bullet_items);
+    assert.equal(seg.text, timeline8.script_segments[0].text);
+    assert.ok(rec.recommendations[0].top3.every(c => !c.requires3dPerspective));
+    const gate = () => runComponentGate({...official, productBriefPath, manifestPath, stage:'plan'});
+    const baseline = gate();
+    assert.equal(baseline.ok, true, JSON.stringify(baseline.errors));
+    selectPerspective(seg, verifyTrustedCatalog(catalogPath).data.components.find(x => x.id === 'hook-wall-claim-proof-opener'));
+    seg.high_text_density = false;
+    seg.item_count = 1;
+    writeJson(manifestPath, doc);
+    const r = gate();
+    assert.equal(r.ok, false);
+    assert.deepEqual(r.errors.map(e => [e.code,e.segmentId]), [['PERSPECTIVE_SELECTION_INVALID',seg.id]]);
+  });
 
   test('phase1-v072: 四项真实目录通过计划与关键帧，拒绝目录、索引、来源和署名异常', t => {
     const dir = makeTemp(t);

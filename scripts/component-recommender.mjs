@@ -45,6 +45,8 @@ function round3(n) {
   return Math.round(n * 1000) / 1000;
 }
 
+const DENSE_ITEM_COUNT = 4;
+
 /**
  * §3.4 确定性 item_count 与 high_text_density 计算公式
  */
@@ -69,8 +71,19 @@ export function computeItemCountAndDensity(seg, durationS) {
     itemCount = Math.max(1, numberedCount, clauseCount);
   }
   const cleanCharLen = String(seg?.text || '').replace(/\s+/g, '').length;
-  const highTextDensity = itemCount >= 4 || (durationS > 0 && cleanCharLen / durationS > 7.5);
+  const highTextDensity = itemCount >= DENSE_ITEM_COUNT || (durationS > 0 && cleanCharLen / durationS > 7.5);
   return { item_count: itemCount, high_text_density: highTextDensity };
+}
+
+// 手写简报和分镜可能只有汇总值。显式高密和条目数只可收紧，不可覆盖实算结果。
+export function resolveSegmentDensity(seg, durationS) {
+  const measured = computeItemCountAndDensity(seg, durationS);
+  const declared = Number(seg.item_count);
+  const item_count = Number.isSafeInteger(declared) ? Math.max(declared, measured.item_count) : measured.item_count;
+  return {
+    item_count,
+    high_text_density: seg.high_text_density === true || measured.high_text_density || item_count >= DENSE_ITEM_COUNT,
+  };
 }
 
 function deriveAvailableAssetsFromBrief(productBrief) {
@@ -277,6 +290,7 @@ export function buildStoryboardBrief({
       end_s: Number(s.end_s),
       duration_s: durationS,
       text: String(s.text).trim(),
+      ...(Array.isArray(s.bullet_items) ? { bullet_items: s.bullet_items } : {}),
       narrative_beat: beatId,
       roll_role: rollRole,
       requestedRole,
@@ -557,6 +571,9 @@ export function recommendComponents({
     const reqRole = seg.requestedRole || 'segment-scene';
     const availAssets = Array.isArray(seg.available_assets) ? seg.available_assets : [];
 
+    const span = Number(seg.end_s) - Number(seg.start_s);
+    const density = resolveSegmentDensity(seg, span > 0 ? span : Number(seg.duration_s));
+
     // Strict pass H1 + H2 + H3 + H4
     const strictCandidates = [];
     const nearMissCandidates = [];
@@ -571,7 +588,7 @@ export function recommendComponents({
       if (pr.componentRole !== reqRole) continue;
       // H3: Engine match + high_text_density blocks 3D perspective
       if (!pr.engineRequirements.engines.includes(brief.render_engine)) continue;
-      if (seg.high_text_density === true && pr.engineRequirements.requires3dPerspective === true) continue;
+      if (density.high_text_density && pr.engineRequirements.requires3dPerspective === true) continue;
 
       // H4: Duration min & required assets
       const durOk = Number(seg.duration_s) >= pr.durationSec.min;
@@ -618,7 +635,7 @@ export function recommendComponents({
     prevSelectedId = winner.id;
 
     const pipState =
-      seg.high_text_density === true || winner.recommendProfile.hostPipPolicy === 'force_hidden_dense'
+      density.high_text_density || winner.recommendProfile.hostPipPolicy === 'force_hidden_dense'
         ? 'hidden'
         : brief.host_mode === 'human_on_camera'
           ? 'corner'
@@ -630,8 +647,7 @@ export function recommendComponents({
       narrative_beat: seg.narrative_beat,
       roll_role: seg.roll_role,
       requestedRole: reqRole,
-      item_count: seg.item_count,
-      high_text_density: Boolean(seg.high_text_density),
+      ...density,
       pip_state: pipState,
       selected_id: winner.id,
       top3: top3.map((c, idx) => ({
@@ -680,6 +696,10 @@ export function recommendComponents({
           end_s: seg.end_s,
           narrative_beat: seg.narrative_beat,
           roll_role: seg.roll_role,
+          text: seg.text,
+          ...(Array.isArray(seg.bullet_items) ? { bullet_items: seg.bullet_items } : {}),
+          item_count: rec.item_count,
+          high_text_density: rec.high_text_density,
           pip_state: rec.pip_state,
           visual_route: 'parametric-code',
           visible_action: `围绕 ${seg.narrative_beat} 呈现 ${rec.top3[0].name} 核心证据变化与焦点落定`,
